@@ -35,11 +35,12 @@ document.addEventListener('DOMContentLoaded', () => {
         activeNotes: new Set()
     };
 
-    // Mappatura Tasti Fisici Tastiera PC -> Note Semitoni da C
+    // Mappatura tasti fisici PC -> semitoni da C, per event.code (posizione fisica del tasto,
+    // indipendente dal layout). Semicolon e Quote sono la posizione di ò e à sulla tastiera italiana.
     const KEYMAP = {
-        'a': 0,  'w': 1,  's': 2,  'e': 3,  'd': 4,  'f': 5,  't': 6,
-        'g': 7,  'y': 8,  'h': 9,  'u': 10, 'j': 11, 'k': 12, 'o': 13,
-        'l': 14, 'p': 15, 'ò': 16, 'à': 17
+        KeyA: 0,  KeyW: 1,  KeyS: 2,  KeyE: 3,  KeyD: 4,  KeyF: 5,  KeyT: 6,
+        KeyG: 7,  KeyY: 8,  KeyH: 9,  KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13,
+        KeyL: 14, KeyP: 15, Semicolon: 16, Quote: 17
     };
 
     // ==========================================================================
@@ -170,6 +171,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 startVal = currentValue;
                 document.addEventListener('pointermove', onPointerMove);
                 document.addEventListener('pointerup', onPointerUp);
+                document.addEventListener('pointercancel', onPointerUp);
             };
 
             const onPointerMove = (e) => {
@@ -192,6 +194,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const onPointerUp = () => {
                 document.removeEventListener('pointermove', onPointerMove);
                 document.removeEventListener('pointerup', onPointerUp);
+                document.removeEventListener('pointercancel', onPointerUp);
             };
 
             knobContainer.addEventListener('pointerdown', onPointerDown);
@@ -611,13 +614,24 @@ document.addEventListener('DOMContentLoaded', () => {
             this.cvPitchSource.offset.value = 0;
             this.cvPitchSource.start();
 
-            // Virtual Gate Output Trigger
-            this.gateTarget = null;
+            // Virtual Gate Output Trigger: più bersagli possibili (un cavo gate per ogni ADSR collegato)
+            this.gateTargets = new Set();
 
             this.registerJack('pitchOut', 'PITCH CV', CONFIG.jackTypes.CV_OUT, this.cvPitchSource);
             this.registerJack('gateOut', 'GATE OUT', CONFIG.jackTypes.GATE_OUT, {
-                connectGate: (target) => { this.gateTarget = target; },
-                disconnectGate: () => { this.gateTarget = null; }
+                connectGate: (target) => {
+                    this.gateTargets.add(target);
+                    // Cavo collegato mentre un tasto è premuto: il bersaglio parte subito in gate-on
+                    if (state.activeNotes.size > 0 && typeof target.triggerGate === 'function') {
+                        target.triggerGate(true);
+                    }
+                },
+                disconnectGate: (target) => {
+                    // Rimuove solo il bersaglio del cavo scollegato; gli altri cavi gate restano attivi
+                    if (this.gateTargets.delete(target) && typeof target.triggerGate === 'function') {
+                        target.triggerGate(false); // evita un inviluppo bloccato in sustain
+                    }
+                }
             });
 
             this.render();
@@ -650,16 +664,16 @@ document.addEventListener('DOMContentLoaded', () => {
             this.cvPitchSource.offset.setValueAtTime(volts, state.audioCtx.currentTime);
 
             // Invia segnale Gate On
-            if (this.gateTarget && typeof this.gateTarget.triggerGate === 'function') {
-                this.gateTarget.triggerGate(true);
-            }
+            this.gateTargets.forEach(target => {
+                if (typeof target.triggerGate === 'function') target.triggerGate(true);
+            });
         }
 
         stopNote() {
             // Invia segnale Gate Off
-            if (this.gateTarget && typeof this.gateTarget.triggerGate === 'function') {
-                this.gateTarget.triggerGate(false);
-            }
+            this.gateTargets.forEach(target => {
+                if (typeof target.triggerGate === 'function') target.triggerGate(false);
+            });
         }
     }
 
@@ -667,12 +681,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // 4. PATCH & CABLE SYSTEM
     // ==========================================================================
 
+    // Le coordinate sono relative all'origine dell'SVG dei cavi (bordo del padding del rack),
+    // non al bordo esterno del rack: il rack ha un bordo di 3 px che altrimenti sfalserebbe i cavi.
     function getJackCoordinates(jackElement) {
-        const rackRect = document.getElementById('rack-viewport').getBoundingClientRect();
+        const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
         const jackRect = jackElement.getBoundingClientRect();
         return {
-            x: jackRect.left + jackRect.width / 2 - rackRect.left,
-            y: jackRect.top + jackRect.height / 2 - rackRect.top
+            x: jackRect.left + jackRect.width / 2 - svgRect.left,
+            y: jackRect.top + jackRect.height / 2 - svgRect.top
         };
     }
 
@@ -762,7 +778,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Scollegamento Web Audio
         try {
             if (srcJack.type === CONFIG.jackTypes.GATE_OUT) {
-                srcJack.audioNode.disconnectGate();
+                srcJack.audioNode.disconnectGate(destJack.audioNode);
             } else {
                 srcJack.audioNode.disconnect(destJack.audioNode);
             }
@@ -790,18 +806,70 @@ document.addEventListener('DOMContentLoaded', () => {
     // 5. CABLE RENDERER (SVG BEZIER)
     // ==========================================================================
 
-    function drawBezierPath(p1, p2) {
+    // Punti di controllo della curva: morbida, "gravitazionale" verso il basso
+    function getBezierControls(p1, p2) {
         const dx = Math.abs(p2.x - p1.x);
         const dy = Math.abs(p2.y - p1.y);
-        // Calcolo curva morbida gravitazionale verso il basso
         const slack = Math.max(dy * 0.5, Math.min(dx * 0.5, 150)) + 40;
 
-        const cp1x = p1.x;
-        const cp1y = p1.y + slack;
-        const cp2x = p2.x;
-        const cp2y = p2.y + slack;
+        return {
+            c1: { x: p1.x, y: p1.y + slack },
+            c2: { x: p2.x, y: p2.y + slack }
+        };
+    }
 
-        return `M ${p1.x} ${p1.y} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p2.x} ${p2.y}`;
+    function drawBezierPath(p1, p2) {
+        const { c1, c2 } = getBezierControls(p1, p2);
+        return `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
+    }
+
+    // Distanza minima tra il punto (x, y) e il cavo, campionando la Bézier cubica in segmenti
+    function distanceToCable(p1, p2, x, y) {
+        const { c1, c2 } = getBezierControls(p1, p2);
+        const SEGMENTS = 40;
+        const pointAt = (t) => {
+            const u = 1 - t;
+            return {
+                x: u * u * u * p1.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * p2.x,
+                y: u * u * u * p1.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * p2.y
+            };
+        };
+
+        let best = Infinity;
+        let a = pointAt(0);
+        for (let i = 1; i <= SEGMENTS; i++) {
+            const b = pointAt(i / SEGMENTS);
+            const abx = b.x - a.x;
+            const aby = b.y - a.y;
+            const len2 = abx * abx + aby * aby;
+            let t = len2 === 0 ? 0 : ((x - a.x) * abx + (y - a.y) * aby) / len2;
+            t = Math.max(0, Math.min(1, t));
+            best = Math.min(best, Math.hypot(x - (a.x + t * abx), y - (a.y + t * aby)));
+            a = b;
+        }
+        return best;
+    }
+
+    // Restituisce l'id del cavo più vicino al puntatore entro la tolleranza (px), o null.
+    // I cavi non ricevono eventi del puntatore (non devono coprire manopole e select),
+    // quindi hover e doppio click usano questo test geometrico.
+    function findCableAt(clientX, clientY, tolerance = 7) {
+        const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
+        const x = clientX - svgRect.left;
+        const y = clientY - svgRect.top;
+
+        let bestId = null;
+        let bestDist = tolerance;
+        state.patches.forEach(patch => {
+            const p1 = getJackCoordinates(state.modules[patch.srcModuleId].jacks[patch.srcJackId].element);
+            const p2 = getJackCoordinates(state.modules[patch.destModuleId].jacks[patch.destJackId].element);
+            const d = distanceToCable(p1, p2, x, y);
+            if (d <= bestDist) {
+                bestDist = d;
+                bestId = patch.id;
+            }
+        });
+        return bestId;
     }
 
     function renderCables() {
@@ -825,10 +893,8 @@ document.addEventListener('DOMContentLoaded', () => {
             path.setAttribute('filter', 'drop-shadow(0px 4px 4px rgba(0,0,0,0.6))');
             path.dataset.patchId = patch.id;
 
-            // Rimuovi Cavo al Doppio Click
-            path.addEventListener('dblclick', () => {
-                disconnectPatch(patch.id);
-            });
+            // Il doppio click per rimuovere il cavo è gestito da setupInteractionListeners (hit-test geometrico)
+            if (patch.id === state.hoverPatchId) path.classList.add('cable-hover');
 
             svg.appendChild(path);
         });
@@ -845,7 +911,6 @@ document.addEventListener('DOMContentLoaded', () => {
             path.setAttribute('stroke-dasharray', '6,4');
             path.setAttribute('fill', 'none');
             path.setAttribute('stroke-linecap', 'round');
-            path.classList.add('cable-dragging'); // pointer-events: none (vedi style.css)
 
             svg.appendChild(path);
         }
@@ -859,9 +924,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const rack = document.getElementById('rack-viewport');
 
         // --- INTERAZIONE JACKS (PULL CABLE) ---
-        // Il cavo (SVG, z-index 100) copre il centro dei jack collegati, quindi e.target
-        // può essere il path e non il jack. Si risale al jack con elementsFromPoint, che
-        // restituisce tutti gli elementi sotto il puntatore (esclusi quelli con pointer-events: none).
+        // Con il touch il puntatore resta "catturato" dall'elemento di partenza, quindi al rilascio
+        // e.target non è il jack sotto il dito: si risale al jack con elementsFromPoint.
         function jackFromPoint(x, y) {
             const stack = document.elementsFromPoint(x, y);
             for (const el of stack) {
@@ -894,7 +958,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         rack.addEventListener('pointerdown', (e) => {
             if (e.button !== 0) return;
-            const jackEl = e.target.closest('.jack') || jackFromPoint(e.clientX, e.clientY);
+            const jackEl = e.target.closest('.jack');
             if (!jackEl) return;
 
             e.stopPropagation();
@@ -933,10 +997,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 state.dragCable.moved = true;
             }
 
-            const rackRect = rack.getBoundingClientRect();
+            const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
             state.dragCable.currentPos = {
-                x: e.clientX - rackRect.left,
-                y: e.clientY - rackRect.top
+                x: e.clientX - svgRect.left,
+                y: e.clientY - svgRect.top
             };
             requestAnimationFrame(renderCables);
         }
@@ -981,8 +1045,49 @@ document.addEventListener('DOMContentLoaded', () => {
             endCableDrag();
         }
 
+        // --- INTERAZIONE CAVI: HOVER E RIMOZIONE ---
+        // I cavi hanno pointer-events: none, così non bloccano manopole, select e jack su cui passano.
+        // Evidenziazione e rimozione (doppio click) si basano su findCableAt, che misura la distanza
+        // dal cavo. Sui controlli (jack, manopole, select) il doppio click mantiene il suo significato
+        // (es. reset della manopola) e non rimuove cavi.
+        const CONTROL_SELECTOR = '.jack, .knob-container, select';
+        state.hoverPatchId = null;
+        let hoverFrame = 0;
+
+        function setHoveredCable(patchId) {
+            if (state.hoverPatchId === patchId) return;
+            state.hoverPatchId = patchId;
+            document.querySelectorAll('#cable-canvas path.cable-hover').forEach(p => p.classList.remove('cable-hover'));
+            if (patchId) {
+                const path = document.querySelector(`#cable-canvas path[data-patch-id="${patchId}"]`);
+                if (path) path.classList.add('cable-hover');
+            }
+        }
+
+        rack.addEventListener('pointermove', (e) => {
+            if (state.dragCable || e.pointerType === 'touch' || hoverFrame) return;
+            const { clientX, clientY } = e;
+            const overControl = !!e.target.closest(CONTROL_SELECTOR);
+            hoverFrame = requestAnimationFrame(() => {
+                hoverFrame = 0;
+                setHoveredCable(overControl ? null : findCableAt(clientX, clientY));
+            });
+        });
+
+        rack.addEventListener('pointerleave', () => setHoveredCable(null));
+
+        rack.addEventListener('dblclick', (e) => {
+            if (e.target.closest(CONTROL_SELECTOR)) return;
+            const patchId = findCableAt(e.clientX, e.clientY);
+            if (patchId) {
+                setHoveredCable(null);
+                disconnectPatch(patchId);
+            }
+        });
+
         // --- INTERAZIONE SPOSTAMENTO MODULI (DRAGGABLE) ---
         rack.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
             const panel = e.target.closest('.module-panel');
             if (!panel || e.target.closest('.jack') || e.target.closest('.knob-container') || e.target.closest('select')) return;
 
@@ -998,8 +1103,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 const dx = moveEv.clientX - startX;
                 const dy = moveEv.clientY - startY;
 
-                const newX = Math.max(0, Math.min(1090, initialModuleX + dx));
-                const newY = Math.max(0, Math.min(180, initialModuleY + dy));
+                // Limiti calcolati sulle dimensioni reali: il pannello resta interamente nell'area utile.
+                // In verticale resta il tetto di 180 px, perché i cavi pendono sotto i jack e oltre
+                // quel punto uscirebbero dall'area visibile.
+                const maxX = Math.max(0, rack.clientWidth - panel.offsetWidth);
+                const maxY = Math.max(0, Math.min(180, rack.clientHeight - panel.offsetHeight));
+                const newX = Math.max(0, Math.min(maxX, initialModuleX + dx));
+                const newY = Math.max(0, Math.min(maxY, initialModuleY + dy));
 
                 module.x = newX;
                 module.y = newY;
@@ -1012,10 +1122,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const onModuleUp = () => {
                 document.removeEventListener('pointermove', onModuleMove);
                 document.removeEventListener('pointerup', onModuleUp);
+                document.removeEventListener('pointercancel', onModuleUp);
             };
 
             document.addEventListener('pointermove', onModuleMove);
             document.addEventListener('pointerup', onModuleUp);
+            document.addEventListener('pointercancel', onModuleUp);
         });
     }
 
@@ -1060,6 +1172,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             keyEl.addEventListener('pointerup', () => triggerNoteOff(i));
             keyEl.addEventListener('pointerleave', () => triggerNoteOff(i));
+            keyEl.addEventListener('pointercancel', () => triggerNoteOff(i));
 
             kbContainer.appendChild(keyEl);
         }
@@ -1077,20 +1190,21 @@ document.addEventListener('DOMContentLoaded', () => {
             if (e.repeat || !state.isStarted) return;
             if (e.ctrlKey || e.metaKey || e.altKey) return; // non intercettare le scorciatoie del browser
             if (isTypingTarget(e.target)) return;           // select/input a fuoco: type-ahead nativo, nessuna nota
-            const key = e.key.toLowerCase();
-            if (KEYMAP[key] !== undefined) {
-                heldPhysicalKeys.add(key);
+            const code = e.code;
+            if (KEYMAP[code] !== undefined) {
+                e.preventDefault(); // evita, ad esempio, la ricerca rapida di Firefox con ' o /
+                heldPhysicalKeys.add(code);
                 initAudioContext();
-                triggerNoteOn(KEYMAP[key]);
+                triggerNoteOn(KEYMAP[code]);
             }
         });
 
         window.addEventListener('keyup', (e) => {
             if (!state.isStarted) return;
-            const key = e.key.toLowerCase();
-            if (heldPhysicalKeys.has(key)) {
-                heldPhysicalKeys.delete(key);
-                triggerNoteOff(KEYMAP[key]);
+            const code = e.code;
+            if (heldPhysicalKeys.has(code)) {
+                heldPhysicalKeys.delete(code);
+                triggerNoteOff(KEYMAP[code]);
             }
         });
 

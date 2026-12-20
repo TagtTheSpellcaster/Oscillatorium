@@ -191,18 +191,14 @@ body {
     pointer-events: none;
 }
 
+/* I cavi non ricevono eventi del puntatore: non devono coprire manopole, select e jack.
+   Hover e rimozione sono gestiti da app.js con un test geometrico (findCableAt). */
 .cable-canvas path {
-    pointer-events: stroke;
-    cursor: pointer;
+    pointer-events: none;
     transition: stroke-width 0.1s;
 }
 
-/* Il cavo in trascinamento non deve intercettare il puntatore */
-.cable-canvas path.cable-dragging {
-    pointer-events: none;
-}
-
-.cable-canvas path:hover {
+.cable-canvas path.cable-hover {
     stroke-width: 8px !important;
     filter: drop-shadow(0 0 4px rgba(255,255,255,0.8));
 }
@@ -230,6 +226,7 @@ body {
     padding: 14px 6px 6px 6px;
     box-sizing: border-box;
     cursor: grab;
+    touch-action: none; /* il trascinamento di moduli, jack e manopole non deve essere preso dallo scroll */
 }
 
 .module-panel:active {
@@ -472,6 +469,7 @@ body {
 }
 
 .key-white {
+    touch-action: none;
     flex: 1;
     background: linear-gradient(180deg, #e6e6e6 0%, #ffffff 100%);
     border: 1px solid #bbb;
@@ -496,6 +494,7 @@ body {
 }
 
 .key-black {
+    touch-action: none;
     width: 3.2%;
     height: 60%;
     background: linear-gradient(180deg, #333 0%, #000 100%);
