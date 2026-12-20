@@ -1019,8 +1019,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 whiteKeyCount++;
             } else {
                 keyEl.className = 'key-black';
-                // Posizionamento orizzontale relativo per i tasti neri
-                keyEl.style.left = `${(whiteKeyCount - 0.7) * (100 / 14)}%`;
+                // Il tasto nero è centrato sul confine tra il bianco precedente e il successivo:
+                // whiteKeyCount = bianchi già creati, quindi il confine sta a whiteKeyCount/14 della larghezza.
+                // Il centraggio orizzontale (translateX(-50%)) è in style.css.
+                keyEl.style.left = `${whiteKeyCount * (100 / 14)}%`;
             }
 
             // Mouse / Touch Eventi Tastiera

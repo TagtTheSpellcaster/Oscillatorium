@@ -502,6 +502,7 @@ body {
     border: 1px solid #000;
     border-radius: 0 0 3px 3px;
     position: absolute;
+    transform: translateX(-50%); /* centra il tasto sul confine tra due bianchi (left impostato da app.js) */
     z-index: 2;
     cursor: pointer;
     box-shadow: 2px 3px 5px rgba(0,0,0,0.8), inset 0 1px 1px rgba(255,255,255,0.3);
