@@ -120,7 +120,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return wrapper;
         }
 
-        createKnobElement(label, min, max, value, step, onChange) {
+        // taper: 'linear' (default) oppure 'log' (esponenziale, richiede min > 0).
+        // Con 'log' la corsa della manopola è proporzionale al rapporto tra le frequenze, non alla differenza.
+        createKnobElement(label, min, max, value, step, onChange, taper = 'linear') {
             const group = document.createElement('div');
             group.className = 'control-group';
 
@@ -145,8 +147,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Logica di Interazione Manopola
             let currentValue = value;
+
+            // Conversione valore <-> posizione normalizzata della manopola (0-1)
+            const isLog = taper === 'log' && min > 0;
+            const toNorm = (v) => isLog ? Math.log(v / min) / Math.log(max / min) : (v - min) / (max - min);
+            const fromNorm = (n) => isLog ? min * Math.pow(max / min, n) : min + n * (max - min);
+
             const updateKnobUI = (val) => {
-                const norm = (val - min) / (max - min);
+                const norm = toNorm(val);
                 const deg = -135 + norm * 270;
                 knobBody.style.transform = `rotate(${deg}deg)`;
                 valDisplay.innerText = Number.isInteger(step) ? val : val.toFixed(2);
@@ -166,10 +174,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const onPointerMove = (e) => {
                 const deltaY = startY - e.clientY;
-                const range = max - min;
                 const sensitivity = e.shiftKey ? 0.001 : 0.005; // Shift per regolazione fine
-                let newVal = startVal + deltaY * range * sensitivity;
-                newVal = Math.max(min, Math.min(max, newVal));
+                // Si muove la posizione normalizzata: per taper lineare equivale al calcolo precedente
+                const norm = Math.max(0, Math.min(1, toNorm(startVal) + deltaY * sensitivity));
+                let newVal = Math.max(min, Math.min(max, fromNorm(norm)));
                 
                 // Snap a step
                 if (step >= 1) {
@@ -220,7 +228,15 @@ document.addEventListener('DOMContentLoaded', () => {
             this.outputGain.gain.value = 0.8;
             this.osc.connect(this.outputGain);
 
+            // Ingresso di modulazione (vibrato, FM lenta, inviluppo di pitch), separato da PITCH CV.
+            // PITCH CV resta 1V/ottava (1200 cents per unità) per la tastiera; MOD CV ha una
+            // profondità regolabile in cents per unità di CV (manopola MOD DEPTH).
+            this.modGain = state.audioCtx.createGain();
+            this.modGain.gain.value = 30; // ±30 cents con segnale in ingresso di ampiezza 1
+            this.modGain.connect(this.osc.detune);
+
             this.registerJack('cvPitch', 'PITCH CV', CONFIG.jackTypes.CV_IN, this.cvGain);
+            this.registerJack('cvMod', 'MOD CV', CONFIG.jackTypes.CV_IN, this.modGain);
             this.registerJack('audioOut', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.outputGain);
 
             this.render();
@@ -257,14 +273,24 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             content.appendChild(knobOct);
+            const knobMod = this.createKnobElement('MOD DEPTH (CENT)', 0, 200, 30, 1, (val) => {
+                this.modGain.gain.setValueAtTime(val, state.audioCtx.currentTime);
+            });
+
             content.appendChild(knobDetune);
+            content.appendChild(knobMod);
 
             // Jacks Row
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
             jacksRow.appendChild(this.createJackElement('cvPitch'));
-            jacksRow.appendChild(this.createJackElement('audioOut'));
+            jacksRow.appendChild(this.createJackElement('cvMod'));
             content.appendChild(jacksRow);
+
+            const jacksRow2 = document.createElement('div');
+            jacksRow2.className = 'jacks-row';
+            jacksRow2.appendChild(this.createJackElement('audioOut'));
+            content.appendChild(jacksRow2);
 
             panel.appendChild(content);
         }
@@ -320,7 +346,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Cutoff & Resonance Knobs
             const knobCutoff = this.createKnobElement('CUTOFF', 20, 12000, 1000, 1, (val) => {
                 this.filter.frequency.setValueAtTime(val, state.audioCtx.currentTime);
-            });
+            }, 'log');
             const knobRes = this.createKnobElement('RESONANCE', 0, 20, 1, 0.1, (val) => {
                 this.filter.Q.setValueAtTime(val, state.audioCtx.currentTime);
             });
@@ -1151,7 +1177,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // LFO VIBRATO (LFO -> VCO PITCH)
             connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
             connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
-            connectPatch('lfo1', 'out', 'vco1', 'cvPitch');
+            connectPatch('lfo1', 'out', 'vco1', 'cvMod');
             connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
             connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
             connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
