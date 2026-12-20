@@ -197,6 +197,11 @@ body {
     transition: stroke-width 0.1s;
 }
 
+/* Il cavo in trascinamento non deve intercettare il puntatore */
+.cable-canvas path.cable-dragging {
+    pointer-events: none;
+}
+
 .cable-canvas path:hover {
     stroke-width: 8px !important;
     filter: drop-shadow(0 0 4px rgba(255,255,255,0.8));
@@ -391,6 +396,20 @@ body {
     background: #333;
     border: 1px solid #111;
     box-shadow: 0 2px 4px rgba(0,0,0,0.8);
+}
+
+/* Feedback durante il trascinamento del cavo */
+.jack.jack-compatible {
+    box-shadow: 0 0 0 2px var(--accent-gold), 0 0 8px var(--accent-gold);
+}
+
+.jack.jack-rejected {
+    animation: jack-reject 0.5s ease-out;
+}
+
+@keyframes jack-reject {
+    0%   { box-shadow: 0 0 0 3px var(--led-on), 0 0 10px var(--led-on); }
+    100% { box-shadow: 0 2px 4px rgba(0,0,0,0.5), inset 0 1px 2px rgba(255,255,255,0.8); }
 }
 
 .jack-label {

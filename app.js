@@ -663,16 +663,32 @@ document.addEventListener('DOMContentLoaded', () => {
         return 'GATE';
     }
 
-    function connectPatch(srcModuleId, srcJackId, destModuleId, destJackId) {
+    // Normalizza la direzione: restituisce { src, dest } con src = uscita e dest = ingresso,
+    // indipendentemente dall'ordine in cui l'utente ha trascinato il cavo. null se incompatibili.
+    function resolveEndpoints(aModuleId, aJackId, bModuleId, bJackId) {
+        const a = { moduleId: aModuleId, jackId: aJackId };
+        const b = { moduleId: bModuleId, jackId: bJackId };
+        const aType = state.modules[aModuleId].jacks[aJackId].type;
+        const bType = state.modules[bModuleId].jacks[bJackId].type;
+
+        if (isJackCompatible(aType, bType)) return { src: a, dest: b };
+        if (isJackCompatible(bType, aType)) return { src: b, dest: a };
+        return null;
+    }
+
+    function connectPatch(aModuleId, aJackId, bModuleId, bJackId) {
+        const endpoints = resolveEndpoints(aModuleId, aJackId, bModuleId, bJackId);
+        if (!endpoints) return false;
+
+        const srcModuleId = endpoints.src.moduleId;
+        const srcJackId = endpoints.src.jackId;
+        const destModuleId = endpoints.dest.moduleId;
+        const destJackId = endpoints.dest.jackId;
+
         const srcModule = state.modules[srcModuleId];
         const destModule = state.modules[destModuleId];
         const srcJack = srcModule.jacks[srcJackId];
         const destJack = destModule.jacks[destJackId];
-
-        // Validazione compatibilità
-        if (!isJackCompatible(srcJack.type, destJack.type)) {
-            return false;
-        }
 
         // Verifica se la connessione esiste già
         const exists = state.patches.some(p => 
@@ -803,6 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
             path.setAttribute('stroke-dasharray', '6,4');
             path.setAttribute('fill', 'none');
             path.setAttribute('stroke-linecap', 'round');
+            path.classList.add('cable-dragging'); // pointer-events: none (vedi style.css)
 
             svg.appendChild(path);
         }
@@ -816,8 +833,42 @@ document.addEventListener('DOMContentLoaded', () => {
         const rack = document.getElementById('rack-viewport');
 
         // --- INTERAZIONE JACKS (PULL CABLE) ---
+        // Il cavo (SVG, z-index 100) copre il centro dei jack collegati, quindi e.target
+        // può essere il path e non il jack. Si risale al jack con elementsFromPoint, che
+        // restituisce tutti gli elementi sotto il puntatore (esclusi quelli con pointer-events: none).
+        function jackFromPoint(x, y) {
+            const stack = document.elementsFromPoint(x, y);
+            for (const el of stack) {
+                const jack = el.closest ? el.closest('.jack') : null;
+                if (jack) return jack;
+            }
+            return null;
+        }
+
+        // Evidenzia i jack a cui il cavo in trascinamento può collegarsi (in qualunque direzione)
+        function markCompatibleJacks(srcModuleId, srcJackId, on) {
+            document.querySelectorAll('.jack.jack-compatible').forEach(el => el.classList.remove('jack-compatible'));
+            if (!on) return;
+            Object.values(state.modules).forEach(mod => {
+                Object.values(mod.jacks).forEach(jack => {
+                    if (mod.id === srcModuleId && jack.id === srcJackId) return;
+                    if (resolveEndpoints(srcModuleId, srcJackId, mod.id, jack.id)) {
+                        jack.element.classList.add('jack-compatible');
+                    }
+                });
+            });
+        }
+
+        function flashRejectedJack(jackEl) {
+            jackEl.classList.remove('jack-rejected');
+            void jackEl.offsetWidth; // riavvia l'animazione
+            jackEl.classList.add('jack-rejected');
+            setTimeout(() => jackEl.classList.remove('jack-rejected'), 500);
+        }
+
         rack.addEventListener('pointerdown', (e) => {
-            const jackEl = e.target.closest('.jack');
+            if (e.button !== 0) return;
+            const jackEl = e.target.closest('.jack') || jackFromPoint(e.clientX, e.clientY);
             if (!jackEl) return;
 
             e.stopPropagation();
@@ -833,15 +884,29 @@ document.addEventListener('DOMContentLoaded', () => {
                 srcJackData: jackData,
                 category: getSignalCategory(jackData.type),
                 startPos,
-                currentPos: { ...startPos }
+                currentPos: { ...startPos },
+                startClient: { x: e.clientX, y: e.clientY },
+                moved: false
             };
+
+            markCompatibleJacks(moduleId, jackId, true);
 
             document.addEventListener('pointermove', onCablePointerMove);
             document.addEventListener('pointerup', onCablePointerUp);
+            document.addEventListener('pointercancel', onCablePointerCancel);
         });
 
         function onCablePointerMove(e) {
             if (!state.dragCable) return;
+
+            // Soglia di 4 px: un semplice click (o il doppio click su un cavo vicino al jack)
+            // non deve avviare il trascinamento né rigenerare gli elementi SVG
+            if (!state.dragCable.moved) {
+                const d = Math.hypot(e.clientX - state.dragCable.startClient.x, e.clientY - state.dragCable.startClient.y);
+                if (d < 4) return;
+                state.dragCable.moved = true;
+            }
+
             const rackRect = rack.getBoundingClientRect();
             state.dragCable.currentPos = {
                 x: e.clientX - rackRect.left,
@@ -850,26 +915,44 @@ document.addEventListener('DOMContentLoaded', () => {
             requestAnimationFrame(renderCables);
         }
 
-        function onCablePointerUp(e) {
-            if (!state.dragCable) return;
-
-            const targetJackEl = e.target.closest('.jack');
-            if (targetJackEl) {
-                const destModuleId = targetJackEl.dataset.moduleId;
-                const destJackId = targetJackEl.dataset.jackId;
-
-                connectPatch(
-                    state.dragCable.srcModuleId,
-                    state.dragCable.srcJackId,
-                    destModuleId,
-                    destJackId
-                );
+        function endCableDrag() {
+            const wasMoved = state.dragCable && state.dragCable.moved;
+            if (state.dragCable) {
+                markCompatibleJacks(state.dragCable.srcModuleId, state.dragCable.srcJackId, false);
             }
-
             state.dragCable = null;
             document.removeEventListener('pointermove', onCablePointerMove);
             document.removeEventListener('pointerup', onCablePointerUp);
-            renderCables();
+            document.removeEventListener('pointercancel', onCablePointerCancel);
+            if (wasMoved) renderCables();
+        }
+
+        function onCablePointerCancel() {
+            endCableDrag();
+        }
+
+        function onCablePointerUp(e) {
+            if (!state.dragCable) return;
+
+            if (state.dragCable.moved) {
+                const targetJackEl = jackFromPoint(e.clientX, e.clientY);
+                if (targetJackEl) {
+                    const destModuleId = targetJackEl.dataset.moduleId;
+                    const destJackId = targetJackEl.dataset.jackId;
+                    const { srcModuleId, srcJackId } = state.dragCable;
+
+                    const sameJack = destModuleId === srcModuleId && destJackId === srcJackId;
+                    if (!sameJack) {
+                        if (resolveEndpoints(srcModuleId, srcJackId, destModuleId, destJackId)) {
+                            connectPatch(srcModuleId, srcJackId, destModuleId, destJackId);
+                        } else {
+                            flashRejectedJack(targetJackEl);
+                        }
+                    }
+                }
+            }
+
+            endCableDrag();
         }
 
         // --- INTERAZIONE SPOSTAMENTO MODULI (DRAGGABLE) ---
@@ -954,10 +1037,21 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // --- Tastiera Fisica PC ---
+        // Tasti fisici premuti e accettati come note: il keyup viene elaborato solo per questi,
+        // così un keyup di un tasto ignorato (select a fuoco) non rilascia note tenute con il mouse.
+        const heldPhysicalKeys = new Set();
+
+        function isTypingTarget(target) {
+            return !!(target && target.closest && target.closest('select, input, textarea, [contenteditable="true"]'));
+        }
+
         window.addEventListener('keydown', (e) => {
             if (e.repeat || !state.isStarted) return;
+            if (e.ctrlKey || e.metaKey || e.altKey) return; // non intercettare le scorciatoie del browser
+            if (isTypingTarget(e.target)) return;           // select/input a fuoco: type-ahead nativo, nessuna nota
             const key = e.key.toLowerCase();
             if (KEYMAP[key] !== undefined) {
+                heldPhysicalKeys.add(key);
                 initAudioContext();
                 triggerNoteOn(KEYMAP[key]);
             }
@@ -966,9 +1060,16 @@ document.addEventListener('DOMContentLoaded', () => {
         window.addEventListener('keyup', (e) => {
             if (!state.isStarted) return;
             const key = e.key.toLowerCase();
-            if (KEYMAP[key] !== undefined) {
+            if (heldPhysicalKeys.has(key)) {
+                heldPhysicalKeys.delete(key);
                 triggerNoteOff(KEYMAP[key]);
             }
+        });
+
+        // Dopo una scelta in un <select> il focus viene rilasciato, così la tastiera fisica
+        // torna subito a suonare le note senza ulteriori click
+        document.addEventListener('change', (e) => {
+            if (e.target && e.target.tagName === 'SELECT') e.target.blur();
         });
 
         // Ottave
