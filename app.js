@@ -68,6 +68,25 @@ document.addEventListener('DOMContentLoaded', () => {
             this.y = y;
             this.jacks = {};
             this.element = null;
+            // Controlli regolabili del modulo (manopole e selettori), per etichetta:
+            // { set(valore), reset() }. Usati dai preset per ripristinare o impostare i valori.
+            this.controls = {};
+        }
+
+        resetControls() {
+            Object.values(this.controls).forEach(c => c.reset());
+        }
+
+        setControl(label, value) {
+            if (this.controls[label]) this.controls[label].set(value);
+        }
+
+        registerSelectControl(label, select, defaultValue, apply) {
+            const set = (v) => {
+                select.value = v;
+                apply(v);
+            };
+            this.controls[label] = { set, reset: () => set(defaultValue) };
         }
 
         renderBase(width = 160) {
@@ -199,12 +218,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
             knobContainer.addEventListener('pointerdown', onPointerDown);
 
-            // Reset al doppio click
-            knobContainer.addEventListener('dblclick', () => {
-                currentValue = value;
+            const setValue = (v) => {
+                currentValue = Math.max(min, Math.min(max, v));
                 updateKnobUI(currentValue);
                 onChange(currentValue);
-            });
+            };
+            this.controls[label] = { set: setValue, reset: () => setValue(value) };
+
+            // Reset al doppio click
+            knobContainer.addEventListener('dblclick', () => setValue(value));
 
             return group;
         }
@@ -212,8 +234,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- 1. VCO MODULE ---
     class VCOModule extends BaseModule {
-        constructor(id, x, y) {
-            super(id, 'VCO', x, y);
+        constructor(id, x, y, title = 'VCO') {
+            super(id, title, x, y);
             
             this.osc = state.audioCtx.createOscillator();
             this.baseOctave = 0;
@@ -263,6 +285,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <option value="sine">SINE</option>
             `;
             select.addEventListener('change', (e) => { this.osc.type = e.target.value; });
+            this.registerSelectControl('WAVEFORM', select, 'sawtooth', (v) => { this.osc.type = v; });
             waveGroup.appendChild(select);
             content.appendChild(waveGroup);
 
@@ -343,6 +366,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <option value="bandpass">BANDPASS</option>
             `;
             select.addEventListener('change', (e) => { this.filter.type = e.target.value; });
+            this.registerSelectControl('TYPE', select, 'lowpass', (v) => { this.filter.type = v; });
             typeGroup.appendChild(select);
             content.appendChild(typeGroup);
 
@@ -384,7 +408,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
             this.cvAmountGain = state.audioCtx.createGain();
             this.cvAmountGain.gain.value = 1.0;
-            this.cvAmountGain.connect(this.gainNode.gain);
+            // Il guadagno effettivo è clamp(INITIAL GAIN + CV * CV AMOUNT), applicato al parametro gain:
+            // senza limite un LFO bipolare porterebbe il guadagno sotto zero (inversione di fase,
+            // non tremolo). Il WaveShaper (curva su [-1, 1]: -1 -> 0, 0 -> 0, 1 -> 1; fuori
+            // intervallo resta al valore estremo) tiene il guadagno tra 0 e 1.
+            this.initialGainSource = state.audioCtx.createConstantSource();
+            this.initialGainSource.offset.value = 0.0;
+            this.initialGainSource.start();
+
+            this.gainSum = state.audioCtx.createGain();
+            this.initialGainSource.connect(this.gainSum);
+            this.cvAmountGain.connect(this.gainSum);
+
+            this.gainClamp = state.audioCtx.createWaveShaper();
+            this.gainClamp.curve = new Float32Array([0, 0, 1]);
+            this.gainSum.connect(this.gainClamp);
+            this.gainClamp.connect(this.gainNode.gain);
 
             this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.gainNode);
             this.registerJack('cvIn', 'CV IN', CONFIG.jackTypes.CV_IN, this.cvAmountGain);
@@ -399,7 +438,7 @@ document.addEventListener('DOMContentLoaded', () => {
             content.className = 'module-content';
 
             const knobInitial = this.createKnobElement('INITIAL GAIN', 0, 1, 0, 0.01, (val) => {
-                this.gainNode.gain.setValueAtTime(val, state.audioCtx.currentTime);
+                this.initialGainSource.offset.setValueAtTime(val, state.audioCtx.currentTime);
             });
             const knobCvAmt = this.createKnobElement('CV AMOUNT', 0, 1, 1, 0.01, (val) => {
                 this.cvAmountGain.gain.setValueAtTime(val, state.audioCtx.currentTime);
@@ -426,8 +465,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- 4. ADSR ENVELOPE MODULE ---
     class ADSRModule extends BaseModule {
-        constructor(id, x, y) {
-            super(id, 'ADSR', x, y);
+        constructor(id, x, y, title = 'ADSR') {
+            super(id, title, x, y);
 
             this.attack = 0.01;
             this.decay = 0.2;
@@ -533,6 +572,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <option value="sawtooth">SAW</option>
             `;
             select.addEventListener('change', (e) => { this.osc.type = e.target.value; });
+            this.registerSelectControl('WAVE', select, 'sine', (v) => { this.osc.type = v; });
             waveGroup.appendChild(select);
             content.appendChild(waveGroup);
 
@@ -573,6 +613,32 @@ document.addEventListener('DOMContentLoaded', () => {
             this.masterGain.connect(this.limiter);
             this.limiter.connect(state.audioCtx.destination);
 
+            // Rilevatore di livello per il LED SIGNAL: presa in parallelo dopo il volume, non altera il segnale
+            this.meter = state.audioCtx.createAnalyser();
+            this.meter.fftSize = 1024;
+            this.meterData = new Float32Array(this.meter.fftSize);
+            this.masterGain.connect(this.meter);
+
+            let ledOn = null;
+            const updateLed = () => {
+                this.meter.getFloatTimeDomainData(this.meterData);
+                let peak = 0;
+                for (let i = 0; i < this.meterData.length; i++) {
+                    const a = Math.abs(this.meterData[i]);
+                    if (a > peak) peak = a;
+                }
+                const on = peak > 0.0005; // circa -66 dBFS
+                if (on !== ledOn) {
+                    const led = this.element && this.element.querySelector('#master-led');
+                    if (led) {
+                        ledOn = on;
+                        led.classList.toggle('active', on);
+                    }
+                }
+                requestAnimationFrame(updateLed);
+            };
+            requestAnimationFrame(updateLed); // il primo frame arriva dopo render(): il LED esiste già
+
             this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.masterGain);
 
             this.render();
@@ -590,7 +656,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // LED Indicatore Audio Attivo
             const ledGroup = document.createElement('div');
             ledGroup.className = 'control-group';
-            ledGroup.innerHTML = '<span class="control-label">SIGNAL</span><div class="led-indicator active" id="master-led"></div>';
+            ledGroup.innerHTML = '<span class="control-label">SIGNAL</span><div class="led-indicator" id="master-led"></div>';
 
             content.appendChild(knobVol);
             content.appendChild(ledGroup);
@@ -598,6 +664,226 @@ document.addEventListener('DOMContentLoaded', () => {
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
             jacksRow.appendChild(this.createJackElement('audioIn'));
+            content.appendChild(jacksRow);
+
+            panel.appendChild(content);
+        }
+    }
+
+    // --- 8. NOISE MODULE ---
+    class NoiseModule extends BaseModule {
+        constructor(id, x, y) {
+            super(id, 'NOISE', x, y);
+
+            const ctx = state.audioCtx;
+            const length = Math.floor(ctx.sampleRate * 2); // 2 secondi di rumore in loop
+
+            const white = new Float32Array(length);
+            const pink = new Float32Array(length);
+            // Rumore rosa: filtro di Paul Kellet (approssimazione a -3 dB/ottava)
+            let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+            for (let i = 0; i < length; i++) {
+                const w = Math.random() * 2 - 1;
+                white[i] = w;
+                b0 = 0.99886 * b0 + w * 0.0555179;
+                b1 = 0.99332 * b1 + w * 0.0750759;
+                b2 = 0.96900 * b2 + w * 0.1538520;
+                b3 = 0.86650 * b3 + w * 0.3104856;
+                b4 = 0.55000 * b4 + w * 0.5329522;
+                b5 = -0.7616 * b5 - w * 0.0168980;
+                pink[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11;
+                b6 = w * 0.115926;
+            }
+
+            const makeLoop = (data) => {
+                const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+                buffer.getChannelData(0).set(data);
+                const source = ctx.createBufferSource();
+                source.buffer = buffer;
+                source.loop = true;
+                source.start();
+                return source;
+            };
+
+            this.whiteGain = ctx.createGain();
+            this.pinkGain = ctx.createGain();
+            this.pinkGain.gain.value = 0.0;
+            this.levelGain = ctx.createGain();
+            this.levelGain.gain.value = 0.5;
+
+            makeLoop(white).connect(this.whiteGain);
+            makeLoop(pink).connect(this.pinkGain);
+            this.whiteGain.connect(this.levelGain);
+            this.pinkGain.connect(this.levelGain);
+
+            this.registerJack('out', 'NOISE OUT', CONFIG.jackTypes.AUDIO_OUT, this.levelGain);
+
+            this.render();
+        }
+
+        setType(type) {
+            const now = state.audioCtx.currentTime;
+            this.whiteGain.gain.setValueAtTime(type === 'white' ? 1 : 0, now);
+            this.pinkGain.gain.setValueAtTime(type === 'pink' ? 1 : 0, now);
+        }
+
+        render() {
+            const panel = this.renderBase();
+            const content = document.createElement('div');
+            content.className = 'module-content';
+
+            const typeGroup = document.createElement('div');
+            typeGroup.className = 'control-group';
+            typeGroup.innerHTML = '<span class="control-label">TYPE</span>';
+            const select = document.createElement('select');
+            select.className = 'module-select';
+            select.innerHTML = `
+                <option value="white">WHITE</option>
+                <option value="pink">PINK</option>
+            `;
+            select.addEventListener('change', (e) => this.setType(e.target.value));
+            this.registerSelectControl('TYPE', select, 'white', (v) => this.setType(v));
+            typeGroup.appendChild(select);
+            content.appendChild(typeGroup);
+
+            const knobLevel = this.createKnobElement('LEVEL', 0, 1, 0.5, 0.01, (val) => {
+                this.levelGain.gain.setValueAtTime(val, state.audioCtx.currentTime);
+            });
+            content.appendChild(knobLevel);
+
+            const jacksRow = document.createElement('div');
+            jacksRow.className = 'jacks-row';
+            jacksRow.appendChild(this.createJackElement('out'));
+            content.appendChild(jacksRow);
+
+            panel.appendChild(content);
+        }
+    }
+
+    // --- 9. ATTENUATOR / OFFSET MODULE (due canali) ---
+    // Ogni canale: uscita = ingresso * LEVEL + OFFSET. LEVEL è bipolare (attenuverter):
+    // valori negativi invertono il segnale. Senza cavo in ingresso il canale è una sorgente di CV fissa.
+    class AttenuatorModule extends BaseModule {
+        constructor(id, x, y) {
+            super(id, 'ATT/OFFSET', x, y);
+
+            const ctx = state.audioCtx;
+            this.channels = {};
+            ['A', 'B'].forEach(name => {
+                const input = ctx.createGain();
+                input.gain.value = 1.0; // LEVEL
+
+                const offset = ctx.createConstantSource();
+                offset.offset.value = 0.0;
+                offset.start();
+
+                const output = ctx.createGain();
+                output.gain.value = 1.0;
+
+                input.connect(output);
+                offset.connect(output);
+
+                this.registerJack('in' + name, 'IN ' + name, CONFIG.jackTypes.CV_IN, input);
+                this.registerJack('out' + name, 'OUT ' + name, CONFIG.jackTypes.CV_OUT, output);
+                this.channels[name] = { input, offset, output };
+            });
+
+            this.render();
+        }
+
+        render() {
+            const panel = this.renderBase();
+            const content = document.createElement('div');
+            content.className = 'module-content';
+
+            ['A', 'B'].forEach(name => {
+                const ch = this.channels[name];
+                content.appendChild(this.createKnobElement('LEVEL ' + name, -1, 1, 1, 0.01, (val) => {
+                    ch.input.gain.setValueAtTime(val, state.audioCtx.currentTime);
+                }));
+                content.appendChild(this.createKnobElement('OFFSET ' + name, -1, 1, 0, 0.01, (val) => {
+                    ch.offset.offset.setValueAtTime(val, state.audioCtx.currentTime);
+                }));
+            });
+
+            ['A', 'B'].forEach(name => {
+                const jacksRow = document.createElement('div');
+                jacksRow.className = 'jacks-row';
+                jacksRow.appendChild(this.createJackElement('in' + name));
+                jacksRow.appendChild(this.createJackElement('out' + name));
+                content.appendChild(jacksRow);
+            });
+
+            panel.appendChild(content);
+        }
+    }
+
+    // --- 10. DELAY MODULE ---
+    class DelayModule extends BaseModule {
+        constructor(id, x, y) {
+            super(id, 'DELAY', x, y);
+
+            const ctx = state.audioCtx;
+            this.input = ctx.createGain();
+            this.dryGain = ctx.createGain();
+            this.wetGain = ctx.createGain();
+            this.output = ctx.createGain();
+
+            this.delay = ctx.createDelay(1.0);
+            this.delay.delayTime.value = 0.3;
+
+            // Anello di feedback: delay -> filtro passa-basso (smorza le alte ad ogni ripetizione)
+            // -> guadagno di feedback (massimo 0.95: sotto 1 le ripetizioni decadono sempre) -> delay
+            this.damping = ctx.createBiquadFilter();
+            this.damping.type = 'lowpass';
+            this.damping.frequency.value = 4000;
+            this.feedback = ctx.createGain();
+            this.feedback.gain.value = 0.4;
+
+            this.dryGain.gain.value = 0.7;
+            this.wetGain.gain.value = 0.3;
+
+            this.input.connect(this.dryGain);
+            this.dryGain.connect(this.output);
+            this.input.connect(this.delay);
+            this.delay.connect(this.wetGain);
+            this.wetGain.connect(this.output);
+            this.delay.connect(this.damping);
+            this.damping.connect(this.feedback);
+            this.feedback.connect(this.delay);
+
+            this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.input);
+            this.registerJack('audioOut', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.output);
+
+            this.render();
+        }
+
+        render() {
+            const panel = this.renderBase();
+            const content = document.createElement('div');
+            content.className = 'module-content';
+
+            // Tempo in scala logaritmica; il cambio è raccordato per evitare click e glissati bruschi
+            const knobTime = this.createKnobElement('TIME (MS)', 10, 1000, 300, 1, (val) => {
+                this.delay.delayTime.setTargetAtTime(val / 1000, state.audioCtx.currentTime, 0.05);
+            }, 'log');
+            const knobFb = this.createKnobElement('FEEDBACK', 0, 0.95, 0.4, 0.01, (val) => {
+                this.feedback.gain.setValueAtTime(val, state.audioCtx.currentTime);
+            });
+            const knobMix = this.createKnobElement('MIX', 0, 1, 0.3, 0.01, (val) => {
+                const now = state.audioCtx.currentTime;
+                this.dryGain.gain.setValueAtTime(1 - val, now);
+                this.wetGain.gain.setValueAtTime(val, now);
+            });
+
+            content.appendChild(knobTime);
+            content.appendChild(knobFb);
+            content.appendChild(knobMix);
+
+            const jacksRow = document.createElement('div');
+            jacksRow.className = 'jacks-row';
+            jacksRow.appendChild(this.createJackElement('audioIn'));
+            jacksRow.appendChild(this.createJackElement('audioOut'));
             content.appendChild(jacksRow);
 
             panel.appendChild(content);
@@ -657,11 +943,13 @@ document.addEventListener('DOMContentLoaded', () => {
             panel.appendChild(content);
         }
 
+        // Converte l'indice di nota (relativo a C4) in CV 1V/ottava: 12 semitoni = 1 V
+        setPitch(noteIndex) {
+            this.cvPitchSource.offset.setValueAtTime(noteIndex / 12.0, state.audioCtx.currentTime);
+        }
+
         playNote(noteIndex) {
-            // Converts note index (relative to C4) to 1V/Octave CV Signal
-            // 12 semitoni = 1 Volts
-            const volts = noteIndex / 12.0;
-            this.cvPitchSource.offset.setValueAtTime(volts, state.audioCtx.currentTime);
+            this.setPitch(noteIndex);
 
             // Invia segnale Gate On
             this.gateTargets.forEach(target => {
@@ -1104,10 +1392,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const dy = moveEv.clientY - startY;
 
                 // Limiti calcolati sulle dimensioni reali: il pannello resta interamente nell'area utile.
-                // In verticale resta il tetto di 180 px, perché i cavi pendono sotto i jack e oltre
-                // quel punto uscirebbero dall'area visibile.
                 const maxX = Math.max(0, rack.clientWidth - panel.offsetWidth);
-                const maxY = Math.max(0, Math.min(180, rack.clientHeight - panel.offsetHeight));
+                const maxY = Math.max(0, rack.clientHeight - panel.offsetHeight);
                 const newX = Math.max(0, Math.min(maxX, initialModuleX + dx));
                 const newY = Math.max(0, Math.min(maxY, initialModuleY + dy));
 
@@ -1237,14 +1523,20 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function triggerNoteOff(noteIndex) {
-        state.activeNotes.delete(noteIndex);
+        const wasActive = state.activeNotes.delete(noteIndex);
         highlightKey(noteIndex, false);
+        if (!wasActive) return; // rilascio di una nota non premuta (es. pointerleave): niente da fare
 
         if (state.activeNotes.size === 0) {
             const kbdModule = state.modules['kbd1'];
             if (kbdModule) {
                 kbdModule.stopNote();
             }
+        } else {
+            // Restano note tenute: il pitch torna all'ultima premuta tra queste, senza nuovo gate (legato)
+            const kbdModule = state.modules['kbd1'];
+            const lastHeld = Array.from(state.activeNotes).pop();
+            if (kbdModule) kbdModule.setPitch(lastHeld + state.octaveOffset * 12);
         }
     }
 
@@ -1265,8 +1557,14 @@ document.addEventListener('DOMContentLoaded', () => {
         [...state.patches].forEach(p => disconnectPatch(p.id));
     }
 
+    // Riporta tutte le manopole e i selettori ai valori iniziali
+    function resetAllControls() {
+        Object.values(state.modules).forEach(m => m.resetControls());
+    }
+
     function loadPreset(name) {
         clearAllPatches();
+        resetAllControls(); // ogni preset parte dai valori iniziali, così INIT è un vero reset
 
         if (name === 'basic') {
             // BASIC SYNTH (Keyboard -> VCO -> VCF -> VCA -> OUT & ADSR -> VCA CV)
@@ -1292,10 +1590,60 @@ document.addEventListener('DOMContentLoaded', () => {
             connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
             connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
             connectPatch('lfo1', 'out', 'vco1', 'cvMod');
+            state.modules['lfo1'].setControl('RATE (HZ)', 5.5); // velocità tipica di un vibrato
             connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
             connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
             connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
             connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+        }
+        else if (name === 'dual-vco') {
+            // DUAL VCO: due oscillatori con detune su VCO 2
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'pitchOut', 'vco2', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            state.modules['vco2'].setControl('DETUNE', 8);
+            connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('vco2', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+        }
+        else if (name === 'filter-env') {
+            // FILTER ENVELOPE: ADSR 2 -> ATT/OFFSET -> cutoff
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('kbd1', 'gateOut', 'adsr2', 'gateIn');
+            connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('adsr2', 'envOut', 'att1', 'inA');
+            connectPatch('att1', 'outA', 'vcf1', 'cvCutoff');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+            state.modules['vcf1'].setControl('CUTOFF', 280);
+            state.modules['vcf1'].setControl('RESONANCE', 6);
+            state.modules['adsr2'].setControl('ATTACK', 0.01);
+            state.modules['adsr2'].setControl('DECAY', 0.35);
+            state.modules['adsr2'].setControl('SUSTAIN', 0.15);
+            state.modules['adsr2'].setControl('RELEASE', 0.3);
+        }
+        else if (name === 'noise-delay') {
+            // NOISE + DELAY: rumore filtrato passa-banda, percussivo, con eco
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('noise1', 'out', 'vcf1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('vca1', 'audioOut', 'dly1', 'audioIn');
+            connectPatch('dly1', 'audioOut', 'out1', 'audioIn');
+            state.modules['vcf1'].setControl('TYPE', 'bandpass');
+            state.modules['vcf1'].setControl('CUTOFF', 1800);
+            state.modules['vcf1'].setControl('RESONANCE', 8);
+            state.modules['adsr1'].setControl('ATTACK', 0.002);
+            state.modules['adsr1'].setControl('DECAY', 0.15);
+            state.modules['adsr1'].setControl('SUSTAIN', 0);
+            state.modules['adsr1'].setControl('RELEASE', 0.1);
+            state.modules['dly1'].setControl('TIME (MS)', 375);
+            state.modules['dly1'].setControl('FEEDBACK', 0.5);
+            state.modules['dly1'].setControl('MIX', 0.4);
         }
         // INIT = nessun cavo collegato
     }
@@ -1305,13 +1653,21 @@ document.addEventListener('DOMContentLoaded', () => {
         container.innerHTML = '';
 
         // Posizionamento Layout Moduli nello Chassis (passo 170px per moduli larghezza 160px)
-        state.modules['vco1'] = new VCOModule('vco1', 15, 15);
-        state.modules['vcf1'] = new VCFModule('vcf1', 185, 15);
-        state.modules['vca1'] = new VCAModule('vca1', 355, 15);
-        state.modules['adsr1'] = new ADSRModule('adsr1', 525, 15);
-        state.modules['lfo1'] = new LFOModule('lfo1', 695, 15);
-        state.modules['out1'] = new MasterOutputModule('out1', 865, 15);
-        state.modules['kbd1'] = new KeyboardControllerModule('kbd1', 1035, 15);
+        // Due file: la prima segue il percorso del segnale audio, la seconda raccoglie controllo e modulazione
+        const ROW1 = 15;
+        const ROW2 = 405; // 15 + altezza pannello (360) + 30 px di spazio per il pendio dei cavi
+        state.modules['vco1'] = new VCOModule('vco1', 15, ROW1, 'VCO 1');
+        state.modules['vco2'] = new VCOModule('vco2', 185, ROW1, 'VCO 2');
+        state.modules['noise1'] = new NoiseModule('noise1', 355, ROW1);
+        state.modules['vcf1'] = new VCFModule('vcf1', 525, ROW1);
+        state.modules['vca1'] = new VCAModule('vca1', 695, ROW1);
+        state.modules['dly1'] = new DelayModule('dly1', 865, ROW1);
+        state.modules['out1'] = new MasterOutputModule('out1', 1035, ROW1);
+        state.modules['kbd1'] = new KeyboardControllerModule('kbd1', 15, ROW2);
+        state.modules['adsr1'] = new ADSRModule('adsr1', 185, ROW2, 'ADSR 1');
+        state.modules['adsr2'] = new ADSRModule('adsr2', 355, ROW2, 'ADSR 2');
+        state.modules['lfo1'] = new LFOModule('lfo1', 525, ROW2);
+        state.modules['att1'] = new AttenuatorModule('att1', 695, ROW2);
 
         Object.values(state.modules).forEach(m => {
             container.appendChild(m.element);
