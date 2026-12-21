@@ -24,6 +24,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
+    // Stato del tutorial integrato (vedi sezione 8b)
+    const TUT = {
+        open: false, lesson: null, intro: false, step: 0, busy: false, noteSeen: false,
+        completed: new Set(), hintPatches: new Set(), placed: false, raf: 0,
+        el: null, body: null, btn: null
+    };
+
     const state = {
         audioCtx: null,
         isStarted: false,
@@ -1065,6 +1072,7 @@ document.addEventListener('DOMContentLoaded', () => {
         state.patches.push(patch);
 
         renderCables();
+        tutorialRefresh();
         return true;
     }
 
@@ -1090,6 +1098,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         state.patches.splice(idx, 1);
+        tutorialRefresh();
 
         // Aggiorna stato visuale dei Jack se non hanno altri cavi
         [ { m: srcModule, j: srcJack, id: patch.srcJackId }, { m: destModule, j: destJack, id: patch.destJackId } ].forEach(item => {
@@ -1202,6 +1211,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Il doppio click per rimuovere il cavo è gestito da setupInteractionListeners (hit-test geometrico)
             if (patch.id === state.hoverPatchId) path.classList.add('cable-hover');
+            if (TUT.hintPatches.has(patch.id)) path.classList.add('cable-hint');
 
             svg.appendChild(path);
         });
@@ -1548,6 +1558,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function triggerNoteOn(noteIndex) {
+        TUT.noteSeen = true;
+        tutorialRefresh();
         state.activeNotes.add(noteIndex);
         highlightKey(noteIndex, true);
 
@@ -1760,6 +1772,455 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ==========================================================================
+    // 8b. TUTORIAL INTEGRATO
+    // ==========================================================================
+    // Lezioni guidate: i passi "patch" si completano da soli quando i cavi richiesti sono collegati
+    // (e quelli da togliere sono scollegati); "Collega per me" esegue il passo.
+    // Le specifiche dei cavi sono [moduloUscita, jackUscita, moduloIngresso, jackIngresso].
+
+    const C_PITCH_VCO1 = ['kbd1', 'pitchOut', 'vco1', 'cvPitch'];
+    const C_VCO_OUT = ['vco1', 'audioOut', 'out1', 'audioIn'];
+    const C_VCO_VCF = ['vco1', 'audioOut', 'vcf1', 'audioIn'];
+    const C_VCF_OUT = ['vcf1', 'audioOut', 'out1', 'audioIn'];
+    const C_VCF_VCA = ['vcf1', 'audioOut', 'vca1', 'audioIn'];
+    const C_VCA_OUT = ['vca1', 'audioOut', 'out1', 'audioIn'];
+    const C_GATE_ADSR1 = ['kbd1', 'gateOut', 'adsr1', 'gateIn'];
+    const C_ENV_VCA = ['adsr1', 'envOut', 'vca1', 'cvIn'];
+
+    const TUTORIAL_LESSONS = [
+        {
+            title: 'Concetti di base',
+            summary: 'Cavi, tipi di segnale, catena tipica. Solo lettura.',
+            reset: false,
+            steps: [
+                { title: 'Nessun cavo, nessun suono', text:
+                    `<p>I moduli sono indipendenti: ognuno produce o elabora un segnale, ma lo passa a un altro solo se è collegato con un cavo. All'avvio, nel preset INIT, non c'è nessun cavo e il synth è muto.</p>
+                     <p>Un cavo va da un'<b>uscita</b> a un <b>ingresso</b>: trascina da un jack all'altro (se parti dall'ingresso il cavo viene orientato da solo). <b>Doppio clic</b> su un cavo per eliminarlo.</p>` },
+                { title: 'Tre tipi di segnale', text:
+                    `<p>Il colore del cavo indica il tipo di segnale. Si possono collegare solo jack dello stesso tipo.</p>
+                     <ul>
+                       <li><b class="t-audio">Rosso, AUDIO</b>: il suono vero e proprio.</li>
+                       <li><b class="t-cv">Giallo, CV</b> (control voltage): un valore che varia nel tempo e comanda un parametro, per esempio l'altezza, il cutoff del filtro o il volume.</li>
+                       <li><b class="t-gate">Verde, GATE</b>: acceso finché un tasto è premuto, spento al rilascio.</li>
+                     </ul>` },
+                { title: 'La catena tipica', text:
+                    `<p><b>VCO</b> (genera il suono) → <b>VCF</b> (ne cambia il timbro) → <b>VCA</b> (ne regola il volume) → <b>OUTPUT</b>.</p>
+                     <p>KEYBOARD manda il <b>pitch</b> al VCO e il <b>gate</b> all'ADSR. L'ADSR produce un CV che sale e scende a ogni nota e, collegato al VCA, apre e chiude il suono.</p>
+                     <p>Le lezioni successive costruiscono questa catena un pezzo alla volta.</p>` },
+                { title: 'Aiuti visivi', text:
+                    `<p>Durante il trascinamento di un cavo i jack compatibili si evidenziano in oro; un collegamento rifiutato fa lampeggiare il jack in rosso.</p>
+                     <p>Nelle lezioni i jack da collegare pulsano in oro e i moduli da regolare sono evidenziati.</p>` }
+            ]
+        },
+        {
+            title: 'Primo suono',
+            summary: 'Un VCO collegato all\'uscita.',
+            base: [],
+            steps: [
+                { title: 'VCO → OUTPUT', focus: ['vco1', 'out1'], need: [C_VCO_OUT], text:
+                    `<p>Il VCO 1 genera un'onda ma non è collegato a nulla. Collega <b>AUDIO OUT</b> del VCO 1 ad <b>AUDIO IN</b> di OUTPUT (cavo rosso).</p>`,
+                  done: `<p>Il suono è continuo: il VCO oscilla sempre e nessun modulo lo interrompe. Questo è normale; viene risolto nella lezione 4.</p>` },
+                { title: 'Timbro e livello', focus: ['vco1', 'out1'], text:
+                    `<p>Cambia <b>WAVEFORM</b> (SAW, SQUARE, TRI, SINE) e <b>OCTAVE</b> del VCO 1. Con <b>VOLUME</b> di OUTPUT regoli il livello; il LED <b>SIGNAL</b> si accende quando c'è segnale.</p>` }
+            ]
+        },
+        {
+            title: 'Suonare con la tastiera',
+            summary: 'Il CV di pitch.',
+            base: [C_VCO_OUT],
+            steps: [
+                { title: 'Pitch CV', focus: ['kbd1', 'vco1'], need: [C_PITCH_VCO1], text:
+                    `<p>Il VCO suona a un'altezza fissa finché non riceve un CV di pitch. Collega <b>PITCH CV</b> di KEYBOARD a <b>PITCH CV</b> del VCO 1 (cavo giallo).</p>` },
+                { title: 'Prova le note', play: true, text:
+                    `<p>Premi i tasti virtuali o quelli del computer (A W S E D F …). L'altezza segue la tastiera.</p>
+                     <p>Il suono però non si interrompe quando rilasci il tasto: servono un gate e un inviluppo (lezione 4).</p>` },
+                { title: 'Scala 1 V/ottava', focus: ['vco1'], text:
+                    `<p>Il pitch usa la scala 1 V/ottava: un'unità di CV equivale a un'ottava, quindi ogni semitono vale 1/12. <b>DETUNE</b> sposta l'accordatura fino a ±50 cent; <b>OCTAVE</b> di ottave intere.</p>` }
+            ]
+        },
+        {
+            title: 'Il filtro',
+            summary: 'Inserire il VCF nella catena.',
+            base: [C_PITCH_VCO1, C_VCO_OUT],
+            steps: [
+                { title: 'VCO → VCF → OUTPUT', focus: ['vcf1'], need: [C_VCO_VCF, C_VCF_OUT], forbid: [C_VCO_OUT], text:
+                    `<p>Inserisci il filtro tra VCO e OUTPUT: <b>VCO → VCF → OUTPUT</b>.</p>
+                     <p>Il cavo diretto VCO → OUTPUT va <b>eliminato</b> (doppio clic sul cavo, evidenziato tratteggiato). Se resta, il segnale non filtrato continua a passare in parallelo e il filtro si sente poco.</p>` },
+                { title: 'Cutoff e resonance', focus: ['vcf1'], text:
+                    `<p><b>CUTOFF</b>: con TYPE = LOWPASS, le frequenze sopra questo valore vengono attenuate; abbassalo e il suono si scurisce. <b>RESONANCE</b> enfatizza la zona intorno al cutoff. Con <b>TYPE</b> puoi scegliere HIGHPASS o BANDPASS.</p>` }
+            ]
+        },
+        {
+            title: 'Inviluppo e VCA',
+            summary: 'Far iniziare e finire il suono a ogni nota.',
+            base: [C_PITCH_VCO1, C_VCO_VCF, C_VCF_OUT],
+            steps: [
+                { title: 'Inserire il VCA', focus: ['vca1'], need: [C_VCF_VCA, C_VCA_OUT], forbid: [C_VCF_OUT], text:
+                    `<p>Inserisci il VCA tra VCF e OUTPUT ed elimina il cavo diretto VCF → OUTPUT.</p>`,
+                  done: `<p>Ora il suono è sparito: il VCA ha <b>INITIAL GAIN</b> a 0 e resta chiuso finché non riceve un CV.</p>` },
+                { title: 'Gate → ADSR → VCA', focus: ['adsr1', 'vca1'], need: [C_GATE_ADSR1, C_ENV_VCA], text:
+                    `<p>Il <b class="t-gate">gate</b> segnala quando un tasto è premuto. L'ADSR lo trasforma in un <b class="t-cv">CV</b> che sale (ATTACK), scende (DECAY), resta a un livello (SUSTAIN) e torna a zero al rilascio (RELEASE).</p>
+                     <p>Collega <b>GATE OUT</b> di KEYBOARD a <b>GATE IN</b> di ADSR 1, poi <b>ENV OUT</b> di ADSR 1 a <b>CV IN</b> del VCA.</p>` },
+                { title: 'Suona', play: true, text:
+                    `<p>Premi un tasto: il suono ha ora un inizio e una fine. Questo è il patch del preset BASIC SYNTH.</p>` },
+                { title: 'Forma dell\'inviluppo', focus: ['adsr1'], text:
+                    `<p>Prova <b>ATTACK</b> = 1 s (il suono entra piano) e <b>RELEASE</b> = 2 s (la coda dopo il rilascio). <b>SUSTAIN</b> è il livello mantenuto a tasto premuto; <b>DECAY</b> è il tempo per arrivarci dal picco.</p>` }
+            ]
+        },
+        {
+            title: 'LFO: vibrato e wah',
+            summary: 'Modulare altezza e filtro con un oscillatore lento.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'Vibrato', focus: ['lfo1', 'vco1'], need: [['lfo1', 'out', 'vco1', 'cvMod']], text:
+                    `<p>L'LFO è un oscillatore lento (<b>RATE</b> in Hz) usato come CV. Collega <b>LFO OUT</b> a <b>MOD CV</b> del VCO 1: l'altezza oscilla, cioè vibrato.</p>` },
+                { title: 'Regolazione', focus: ['lfo1', 'vco1'], play: true, text:
+                    `<p>Suona una nota. Un vibrato naturale sta intorno a <b>RATE</b> 5–6 Hz. L'ampiezza dipende da <b>AMOUNT</b> dell'LFO e da <b>MOD DEPTH (CENT)</b> del VCO.</p>` },
+                { title: 'Wah sul filtro', focus: ['vcf1'], need: [['lfo1', 'out', 'vcf1', 'cvCutoff']], text:
+                    `<p>Un'uscita può alimentare più ingressi. Collega <b>LFO OUT</b> anche a <b>CUTOFF CV</b> del VCF: il cutoff oscilla (effetto wah). Per un effetto evidente abbassa il <b>CUTOFF</b> del VCF.</p>` }
+            ]
+        },
+        {
+            title: 'Inviluppo sul filtro',
+            summary: 'Un secondo ADSR e ATT/OFFSET sul cutoff.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'Gate al secondo ADSR', focus: ['adsr2'], need: [['kbd1', 'gateOut', 'adsr2', 'gateIn']], text:
+                    `<p>Lo stesso gate può comandare più inviluppi. Collega <b>GATE OUT</b> di KEYBOARD anche a <b>GATE IN</b> di ADSR 2.</p>` },
+                { title: 'ADSR 2 → ATT/OFFSET → CUTOFF', focus: ['att1', 'vcf1'],
+                  need: [['adsr2', 'envOut', 'att1', 'inA'], ['att1', 'outA', 'vcf1', 'cvCutoff']], text:
+                    `<p>Collega <b>ENV OUT</b> di ADSR 2 a <b>IN A</b> di ATT/OFFSET e <b>OUT A</b> a <b>CUTOFF CV</b> del VCF.</p>
+                     <p>ATT/OFFSET scala un CV: <b>LEVEL A</b> ne regola l'ampiezza (anche negativa, per invertirlo), <b>OFFSET A</b> aggiunge un valore fisso. L'ingresso CUTOFF del VCF reagisce a 2 ottave per unità di CV.</p>` },
+                { title: 'Regola', focus: ['vcf1', 'adsr2'], play: true, text:
+                    `<p>Prova <b>CUTOFF</b> ≈ 280, <b>RESONANCE</b> ≈ 6; su ADSR 2: ATTACK 0.01, DECAY 0.35, SUSTAIN 0.15, RELEASE 0.3. A ogni nota il filtro si apre e poi si richiude. È il preset FILTER ENVELOPE.</p>` }
+            ]
+        },
+        {
+            title: 'Due oscillatori e delay',
+            summary: 'Sommare sorgenti, aggiungere un effetto.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'VCO 2', focus: ['vco2'], need: [['kbd1', 'pitchOut', 'vco2', 'cvPitch'], ['vco2', 'audioOut', 'vcf1', 'audioIn']], text:
+                    `<p>Collega <b>PITCH CV</b> di KEYBOARD a <b>PITCH CV</b> del VCO 2 e <b>AUDIO OUT</b> del VCO 2 ad <b>AUDIO IN</b> del VCF. Più cavi sullo stesso ingresso si <b>sommano</b>.</p>
+                     <p>Con <b>DETUNE</b> del VCO 2 a pochi cent il suono si ispessisce (preset DUAL VCO).</p>` },
+                { title: 'Delay', focus: ['dly1'], need: [['vca1', 'audioOut', 'dly1', 'audioIn'], ['dly1', 'audioOut', 'out1', 'audioIn']], forbid: [C_VCA_OUT], text:
+                    `<p>Un effetto si inserisce nella catena audio: <b>VCA → DELAY → OUTPUT</b>. Collega i due cavi ed elimina quello diretto VCA → OUTPUT.</p>
+                     <p><b>TIME</b>: distanza tra le ripetizioni; <b>FEEDBACK</b>: quante ripetizioni; <b>MIX</b>: bilanciamento tra suono diretto e ritardato.</p>` },
+                { title: 'Rumore', focus: ['noise1'], text:
+                    `<p>NOISE è una sorgente audio senza altezza (bianco o rosa): al posto del VCO serve per percussioni e fruscii. Esempio completo: carica il preset <b>NOISE + DELAY</b> dal menu e segui i cavi.</p>` }
+            ]
+        },
+        {
+            title: 'Guida ai moduli',
+            summary: 'Riferimento rapido. Solo lettura.',
+            reset: false,
+            steps: [
+                { title: 'Sorgenti', text:
+                    `<ul>
+                       <li><b>VCO 1, VCO 2</b>: oscillatori (SAW, SQUARE, TRI, SINE). Ingressi: PITCH CV, MOD CV (vibrato).</li>
+                       <li><b>NOISE</b>: rumore bianco o rosa.</li>
+                       <li><b>KEYBOARD</b>: invia PITCH CV e GATE in base ai tasti.</li>
+                     </ul>` },
+                { title: 'Controllo', text:
+                    `<ul>
+                       <li><b>ADSR 1, ADSR 2</b>: da un gate producono un CV a inviluppo.</li>
+                       <li><b>LFO</b>: CV periodico lento.</li>
+                       <li><b>ATT/OFFSET</b>: due canali che scalano, invertono o spostano un CV.</li>
+                     </ul>` },
+                { title: 'Elaborazione e uscita', text:
+                    `<ul>
+                       <li><b>VCF</b>: filtro (LOWPASS, HIGHPASS, BANDPASS), con CUTOFF CV.</li>
+                       <li><b>VCA</b>: volume = INITIAL GAIN + CV × CV AMOUNT, limitato tra 0 e 1.</li>
+                       <li><b>DELAY</b>: eco con TIME, FEEDBACK e MIX.</li>
+                       <li><b>OUTPUT</b>: VOLUME generale e LED SIGNAL.</li>
+                     </ul>
+                     <p>Le posizioni dei moduli sono scambiabili trascinandoli dalla barra del titolo.</p>` }
+            ]
+        },
+        {
+            title: 'Non si sente nulla',
+            summary: 'Controlli da fare, nell\'ordine. Solo lettura.',
+            reset: false,
+            steps: [
+                { title: 'Il percorso', text:
+                    `<ol>
+                       <li>Dal VCO (o NOISE) deve esserci una catena ininterrotta di cavi <b class="t-audio">rossi</b> fino ad <b>AUDIO IN di OUTPUT</b>.</li>
+                       <li>Il LED <b>SIGNAL</b> di OUTPUT acceso indica che il segnale arriva; se è spento il problema è a monte.</li>
+                       <li>Controlla <b>VOLUME</b> di OUTPUT e che il synth sia avviato (START SYNTH).</li>
+                     </ol>` },
+                { title: 'VCA e inviluppo', text:
+                    `<ol start="4">
+                       <li>Se c'è un VCA, deve ricevere un CV (ENV OUT dell'ADSR → CV IN) oppure avere <b>INITIAL GAIN</b> &gt; 0. Con entrambi a zero resta muto.</li>
+                       <li>L'ADSR si attiva solo se riceve il <b class="t-gate">gate</b>: KEYBOARD GATE OUT → ADSR GATE IN.</li>
+                       <li>Con SUSTAIN a 0 il suono si spegne subito dopo il decay.</li>
+                     </ol>` },
+                { title: 'Filtro e pitch', text:
+                    `<ol start="7">
+                       <li>Un <b>CUTOFF</b> molto basso (LOWPASS) o molto alto (HIGHPASS) lascia passare poco o niente.</li>
+                       <li>Se le note non cambiano altezza manca PITCH CV da KEYBOARD al VCO.</li>
+                       <li>Se due cavi arrivano allo stesso ingresso, si sommano: un cavo diretto dimenticato può mascherare un filtro o un VCA.</li>
+                       <li>In caso di dubbio: preset <b>BASIC SYNTH</b> dal menu, poi modifica un pezzo alla volta.</li>
+                     </ol>` }
+            ]
+        }
+    ];
+
+    function tutorialHasPatch(c) {
+        return state.patches.some(p => p.srcModuleId === c[0] && p.srcJackId === c[1] &&
+                                       p.destModuleId === c[2] && p.destJackId === c[3]);
+    }
+
+    function tutorialJackName(moduleId, jackId) {
+        const m = state.modules[moduleId];
+        const j = m && m.jacks[jackId];
+        return j ? `${m.title} · ${j.label}` : `${moduleId}.${jackId}`;
+    }
+
+    function tutorialCableName(c) {
+        return `${tutorialJackName(c[0], c[1])} → ${tutorialJackName(c[2], c[3])}`;
+    }
+
+    function tutorialStep() {
+        return TUT.lesson === null ? null : TUTORIAL_LESSONS[TUT.lesson].steps[TUT.step];
+    }
+
+    function tutorialStepDone(step) {
+        if (step.play) return TUT.noteSeen;
+        if (!step.need && !step.forbid) return true;
+        return (step.need || []).every(tutorialHasPatch) && (step.forbid || []).every(c => !tutorialHasPatch(c));
+    }
+
+    function tutorialClearHints() {
+        document.querySelectorAll('.jack-hint').forEach(el => el.classList.remove('jack-hint'));
+        document.querySelectorAll('.module-hint').forEach(el => el.classList.remove('module-hint'));
+        TUT.hintPatches = new Set();
+    }
+
+    function tutorialApplyHints() {
+        tutorialClearHints();
+        const step = tutorialStep();
+        if (!TUT.open || !step || !state.isStarted) { if (state.isStarted) renderCables(); return; }
+        (step.focus || []).forEach(id => {
+            const m = state.modules[id];
+            if (m && m.element) m.element.classList.add('module-hint');
+        });
+        (step.need || []).filter(c => !tutorialHasPatch(c)).forEach(c => {
+            [[c[0], c[1]], [c[2], c[3]]].forEach(([mid, jid]) => {
+                const j = state.modules[mid] && state.modules[mid].jacks[jid];
+                if (j && j.element) j.element.classList.add('jack-hint');
+            });
+        });
+        (step.forbid || []).forEach(c => {
+            state.patches.forEach(p => {
+                if (p.srcModuleId === c[0] && p.srcJackId === c[1] && p.destModuleId === c[2] && p.destJackId === c[3]) {
+                    TUT.hintPatches.add(p.id);
+                }
+            });
+        });
+        renderCables();
+    }
+
+    function tutorialRefresh() {
+        if (!TUT.open || TUT.busy || TUT.raf) return;
+        TUT.raf = requestAnimationFrame(() => {
+            TUT.raf = 0;
+            tutorialRender();
+        });
+    }
+
+    function tutorialRender() {
+        if (!TUT.body) return;
+        let html;
+        if (TUT.lesson === null) html = tutorialMenuHtml();
+        else if (TUT.intro) html = tutorialIntroHtml();
+        else html = tutorialStepHtml();
+        TUT.body.innerHTML = html;
+        tutorialApplyHints();
+    }
+
+    function tutorialMenuHtml() {
+        const items = TUTORIAL_LESSONS.map((l, i) => {
+            const locked = l.reset !== false && !state.isStarted;
+            return `<button class="t-lesson${TUT.completed.has(i) ? ' t-completed' : ''}" data-act="lesson" data-i="${i}"${locked ? ' disabled' : ''}>
+                        <span class="t-num">${TUT.completed.has(i) ? '✓' : i}</span>
+                        <span><b>${l.title}</b><br><small>${l.summary}</small></span>
+                    </button>`;
+        }).join('');
+        const warn = state.isStarted ? '' : '<p class="t-warn">Premi START SYNTH per usare le lezioni con i cavi.</p>';
+        return `<p class="t-lead">Il synth è modulare: non produce suono finché i moduli non sono collegati con i cavi. Le lezioni costruiscono un patch un pezzo alla volta. I passi con i cavi si completano da soli quando il collegamento è corretto.</p>${warn}<div class="t-lessons">${items}</div>`;
+    }
+
+    function tutorialIntroHtml() {
+        const l = TUTORIAL_LESSONS[TUT.lesson];
+        const warn = l.reset === false ? '' :
+            '<p class="t-warn">Avviando la lezione il patch attuale viene sostituito e le manopole tornano ai valori iniziali.</p>';
+        return `<div class="t-crumb"><a data-act="menu">← Lezioni</a></div>
+                <h3>${l.title}</h3><p>${l.summary}</p>${warn}
+                <div class="t-nav"><button class="btn btn-primary btn-small" data-act="begin">${l.reset === false ? 'Leggi' : 'Inizia'}</button></div>`;
+    }
+
+    function tutorialStepHtml() {
+        const l = TUTORIAL_LESSONS[TUT.lesson];
+        const step = l.steps[TUT.step];
+        const done = tutorialStepDone(step);
+        const last = TUT.step === l.steps.length - 1;
+        let reqs = '';
+        if (step.need) reqs += step.need.map(c => `<li class="${tutorialHasPatch(c) ? 'ok' : 'todo'}">${tutorialHasPatch(c) ? '✓' : '○'} ${tutorialCableName(c)}</li>`).join('');
+        if (step.forbid) reqs += step.forbid.map(c => `<li class="${tutorialHasPatch(c) ? 'todo' : 'ok'}">${tutorialHasPatch(c) ? '○ eliminare:' : '✓ eliminato:'} ${tutorialCableName(c)}</li>`).join('');
+        if (step.play) reqs += `<li class="${TUT.noteSeen ? 'ok' : 'todo'}">${TUT.noteSeen ? '✓' : '○'} suona una nota</li>`;
+        const status = done && (step.need || step.forbid || step.play) ? `<div class="t-done">✓ Passo completato</div>${step.done || ''}` : '';
+        const canSolve = (step.need || step.forbid) && !done;
+        return `<div class="t-crumb"><a data-act="menu">← Lezioni</a><span>${TUT.lesson}. ${l.title} · ${TUT.step + 1}/${l.steps.length}</span></div>
+                <h3>${step.title}</h3>
+                <div class="t-text">${step.text}</div>
+                ${reqs ? `<ul class="t-reqs">${reqs}</ul>` : ''}
+                ${status}
+                <div class="t-nav">
+                    <button class="btn btn-small" data-act="prev"${TUT.step === 0 ? ' disabled' : ''}>Indietro</button>
+                    ${canSolve ? '<button class="btn btn-small" data-act="solve">Collega per me</button>' : ''}
+                    <button class="btn btn-small${done ? ' btn-primary' : ''}" data-act="next">${last ? 'Termina' : 'Avanti'}</button>
+                </div>`;
+    }
+
+    function tutorialSolve() {
+        const step = tutorialStep();
+        if (!step) return;
+        TUT.busy = true;
+        (step.forbid || []).forEach(c => {
+            state.patches.filter(p => p.srcModuleId === c[0] && p.srcJackId === c[1] &&
+                                      p.destModuleId === c[2] && p.destJackId === c[3])
+                         .forEach(p => disconnectPatch(p.id));
+        });
+        (step.need || []).forEach(c => connectPatch(c[0], c[1], c[2], c[3]));
+        TUT.busy = false;
+        tutorialRender();
+    }
+
+    function tutorialBegin() {
+        const l = TUTORIAL_LESSONS[TUT.lesson];
+        if (l.reset !== false) {
+            TUT.busy = true;
+            clearAllPatches();
+            resetAllControls();
+            (l.base || []).forEach(c => connectPatch(c[0], c[1], c[2], c[3]));
+            TUT.busy = false;
+        }
+        TUT.intro = false;
+        TUT.step = 0;
+        TUT.noteSeen = false;
+        tutorialRender();
+    }
+
+    function tutorialGoto(step) {
+        TUT.step = step;
+        TUT.noteSeen = false;
+        tutorialRender();
+    }
+
+    function tutorialOnClick(e) {
+        const btn = e.target.closest('[data-act]');
+        if (!btn || btn.disabled) return;
+        const act = btn.dataset.act;
+        const l = TUT.lesson === null ? null : TUTORIAL_LESSONS[TUT.lesson];
+        if (act === 'close') return tutorialToggle(false);
+        if (act === 'min') {
+            TUT.el.classList.toggle('minimized');
+            return;
+        }
+        if (act === 'menu') { TUT.lesson = null; TUT.intro = false; }
+        else if (act === 'lesson') { TUT.lesson = parseInt(btn.dataset.i, 10); TUT.intro = true; }
+        else if (act === 'begin') return tutorialBegin();
+        else if (act === 'prev') return tutorialGoto(Math.max(0, TUT.step - 1));
+        else if (act === 'next') {
+            if (TUT.step >= l.steps.length - 1) { TUT.completed.add(TUT.lesson); TUT.lesson = null; }
+            else return tutorialGoto(TUT.step + 1);
+        }
+        else if (act === 'solve') return tutorialSolve();
+        tutorialRender();
+        btn.blur();
+    }
+
+    function tutorialPlace() {
+        const chassis = document.getElementById('app-container').getBoundingClientRect();
+        const el = TUT.el;
+        const w = el.offsetWidth || 340;
+        if (window.innerWidth - chassis.right >= w + 16) {
+            // spazio a lato dello chassis: affiancato
+            el.style.left = `${Math.round(chassis.right + 12)}px`;
+            el.style.top = `${Math.max(10, Math.round(chassis.top))}px`;
+        } else {
+            // sovrapposto in basso a destra, ancorato al bordo inferiore: cresce verso l'alto
+            // e lascia libera il più possibile l'area dei moduli
+            el.style.left = `${Math.max(10, window.innerWidth - w - 14)}px`;
+            el.style.top = 'auto';
+            el.style.bottom = '14px';
+        }
+    }
+
+    function tutorialToggle(open) {
+        TUT.open = open === undefined ? !TUT.open : open;
+        TUT.el.hidden = !TUT.open;
+        TUT.btn.classList.toggle('active', TUT.open);
+        if (TUT.open) {
+            TUT.el.classList.remove('minimized');
+            tutorialRender();
+            if (!TUT.placed) { tutorialPlace(); TUT.placed = true; }
+        } else {
+            tutorialClearHints();
+            if (state.isStarted) renderCables();
+        }
+    }
+
+    function setupTutorial() {
+        const panel = document.createElement('aside');
+        panel.id = 'tutorial-panel';
+        panel.className = 'tutorial-panel';
+        panel.hidden = true;
+        panel.innerHTML = `<div class="tutorial-header"><span class="tutorial-title">TUTORIAL</span>
+            <button class="t-icon" data-act="min" title="Riduci">–</button>
+            <button class="t-icon" data-act="close" title="Chiudi">×</button></div>
+            <div class="tutorial-body"></div>`;
+        document.body.appendChild(panel);
+        TUT.el = panel;
+        TUT.body = panel.querySelector('.tutorial-body');
+
+        const btn = document.createElement('button');
+        btn.id = 'btn-tutorial';
+        btn.className = 'btn';
+        btn.textContent = 'TUTORIAL';
+        const controls = document.querySelector('.header-controls');
+        controls.insertBefore(btn, controls.firstChild);
+        TUT.btn = btn;
+        btn.addEventListener('click', () => { tutorialToggle(); btn.blur(); });
+
+        panel.addEventListener('click', tutorialOnClick);
+
+        // Il pannello si sposta trascinando l'intestazione
+        const header = panel.querySelector('.tutorial-header');
+        header.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('button')) return;
+            e.preventDefault();
+            const r0 = panel.getBoundingClientRect();
+            const dx = e.clientX - r0.left;
+            const dy = e.clientY - r0.top;
+            panel.style.top = `${r0.top}px`;
+            panel.style.bottom = 'auto';
+            const move = (ev) => {
+                panel.style.left = `${Math.max(0, Math.min(window.innerWidth - 60, ev.clientX - dx))}px`;
+                panel.style.top = `${Math.max(0, Math.min(window.innerHeight - 40, ev.clientY - dy))}px`;
+            };
+            const up = () => {
+                document.removeEventListener('pointermove', move);
+                document.removeEventListener('pointerup', up);
+                document.removeEventListener('pointercancel', up);
+            };
+            document.addEventListener('pointermove', move);
+            document.addEventListener('pointerup', up);
+            document.addEventListener('pointercancel', up);
+        });
+    }
+
+    // ==========================================================================
     // 9. STARTUP & CONTROLS BINDING
     // ==========================================================================
 
@@ -1784,6 +2245,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btnStart.classList.remove('pulse');
         btnReset.disabled = false;
         presetSelect.disabled = false;
+        tutorialRefresh();
     });
 
     btnReset.addEventListener('click', () => {
@@ -1797,6 +2259,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!state.isStarted) return;
         loadPreset(e.target.value);
     });
+
+    setupTutorial();
 
     // Redraw cavi su Window Resize
     window.addEventListener('resize', () => {

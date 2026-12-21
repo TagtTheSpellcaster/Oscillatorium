@@ -553,3 +553,167 @@ body {
         padding: 10px;
     }
 }
+
+
+/* ==========================================================================
+   TUTORIAL INTEGRATO
+   ========================================================================== */
+#btn-tutorial.active {
+    background: var(--accent-gold);
+    color: #111;
+}
+
+.tutorial-panel {
+    position: fixed;
+    z-index: 500;
+    width: 340px;
+    max-height: min(70vh, 640px);
+    display: flex;
+    flex-direction: column;
+    background: #1b1b1b;
+    color: #ddd;
+    border: 2px solid var(--accent-gold);
+    border-radius: 4px;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.8);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.tutorial-panel[hidden] { display: none; }
+
+.tutorial-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 8px;
+    background: #111;
+    border-bottom: 1px solid #444;
+    cursor: move;
+    user-select: none;
+    touch-action: none;
+}
+
+.tutorial-title {
+    flex: 1;
+    font-weight: 900;
+    letter-spacing: 2px;
+    color: var(--accent-gold);
+}
+
+.t-icon {
+    background: #2b2b2b;
+    color: #ddd;
+    border: 1px solid #555;
+    border-radius: 3px;
+    width: 24px;
+    height: 22px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 14px;
+    line-height: 1;
+}
+
+.t-icon:hover { background: #3a3a3a; }
+
+.tutorial-body {
+    padding: 10px 12px 12px;
+    overflow-y: auto;
+}
+
+.tutorial-panel.minimized .tutorial-body { display: none; }
+
+.tutorial-body h3 {
+    margin: 4px 0 6px;
+    font-size: 14px;
+    color: #fff;
+}
+
+.tutorial-body p { margin: 0 0 8px; }
+.tutorial-body ul, .tutorial-body ol { margin: 0 0 8px; padding-left: 18px; }
+.tutorial-body li { margin-bottom: 4px; }
+
+.t-lead { color: #bbb; }
+.t-warn { color: #e6b800; }
+
+.t-crumb {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: #999;
+}
+
+.t-crumb a { color: var(--accent-gold); cursor: pointer; }
+.t-crumb a:hover { text-decoration: underline; }
+
+.t-audio { color: #e74c3c; }
+.t-cv { color: #f1c40f; }
+.t-gate { color: #2ecc71; }
+
+.t-lessons { display: flex; flex-direction: column; gap: 4px; }
+
+.t-lesson {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-align: left;
+    background: #262626;
+    color: #ddd;
+    border: 1px solid #444;
+    border-radius: 3px;
+    padding: 6px 8px;
+    font-family: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.t-lesson:hover:not(:disabled) { border-color: var(--accent-gold); }
+.t-lesson:disabled { opacity: 0.4; cursor: not-allowed; }
+.t-lesson small { color: #999; }
+.t-lesson.t-completed .t-num { background: #2ecc71; color: #111; }
+
+.t-num {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: #444;
+    font-weight: bold;
+}
+
+.t-reqs {
+    list-style: none;
+    padding: 0 !important;
+    font-size: 11px;
+}
+
+.t-reqs li { padding: 3px 6px; background: #262626; border-left: 3px solid #666; }
+.t-reqs li.ok { border-left-color: #2ecc71; color: #9fe2b4; }
+.t-reqs li.todo { border-left-color: var(--accent-gold); }
+
+.t-done { color: #2ecc71; font-weight: bold; margin-bottom: 6px; }
+
+.t-nav { display: flex; gap: 6px; justify-content: flex-end; margin-top: 10px; }
+
+/* Evidenziazioni sul rack */
+.jack.jack-hint {
+    animation: jack-hint 1s ease-in-out infinite;
+}
+
+@keyframes jack-hint {
+    0%, 100% { box-shadow: 0 0 0 2px var(--accent-gold), 0 0 4px var(--accent-gold); }
+    50% { box-shadow: 0 0 0 4px var(--accent-gold), 0 0 14px var(--accent-gold); }
+}
+
+.module-panel.module-hint {
+    outline: 2px solid var(--accent-gold);
+    outline-offset: 1px;
+}
+
+.cable-canvas path.cable-hint {
+    stroke-dasharray: 10 6;
+    filter: drop-shadow(0 0 5px #fff);
+}
