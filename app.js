@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
         patches: [], // Lista connessioni attive
         dragCable: null, // Dati cavo in fase di trascinamento
         dragModule: null, // Dati modulo in fase di drag
+        slots: [], // id del modulo in ciascuno slot del rack (null = libero)
         activeNotes: new Set()
     };
 
@@ -89,7 +90,7 @@ document.addEventListener('DOMContentLoaded', () => {
             this.controls[label] = { set, reset: () => set(defaultValue) };
         }
 
-        renderBase(width = 160) {
+        renderBase(width = 150) {
             const panel = document.createElement('div');
             panel.className = 'module-panel';
             panel.id = `module-${this.id}`;
@@ -104,6 +105,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
             this.element = panel;
             return panel;
+        }
+
+        // Unisce tutte le righe di jack del pannello in una sola (risparmia altezza)
+        mergeJackRows() {
+            if (!this.element) return;
+            const rows = [...this.element.querySelectorAll('.jacks-row')];
+            if (rows.length < 2) return;
+            rows.slice(1).forEach(r => {
+                while (r.firstChild) rows[0].appendChild(r.firstChild);
+                r.remove();
+            });
         }
 
         registerJack(id, label, type, audioNode, param = null) {
@@ -503,10 +515,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const knobS = this.createKnobElement('SUSTAIN', 0, 1, 0.5, 0.01, (v) => this.sustain = v);
             const knobR = this.createKnobElement('RELEASE', 0.01, 5, 0.5, 0.01, (v) => this.release = v);
 
-            content.appendChild(knobA);
-            content.appendChild(knobD);
-            content.appendChild(knobS);
-            content.appendChild(knobR);
+            const knobGrid = document.createElement('div');
+            knobGrid.className = 'knob-grid';
+            [knobA, knobD, knobS, knobR].forEach(k => knobGrid.appendChild(k));
+            content.appendChild(knobGrid);
 
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
@@ -796,12 +808,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const content = document.createElement('div');
             content.className = 'module-content';
 
+            const knobGrid = document.createElement('div');
+            knobGrid.className = 'knob-grid';
+            content.appendChild(knobGrid);
             ['A', 'B'].forEach(name => {
                 const ch = this.channels[name];
-                content.appendChild(this.createKnobElement('LEVEL ' + name, -1, 1, 1, 0.01, (val) => {
+                knobGrid.appendChild(this.createKnobElement('LEVEL ' + name, -1, 1, 1, 0.01, (val) => {
                     ch.input.gain.setValueAtTime(val, state.audioCtx.currentTime);
                 }));
-                content.appendChild(this.createKnobElement('OFFSET ' + name, -1, 1, 0, 0.01, (val) => {
+                knobGrid.appendChild(this.createKnobElement('OFFSET ' + name, -1, 1, 0, 0.01, (val) => {
                     ch.offset.offset.setValueAtTime(val, state.audioCtx.currentTime);
                 }));
             });
@@ -1100,9 +1115,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const dy = Math.abs(p2.y - p1.y);
         const slack = Math.max(dy * 0.5, Math.min(dx * 0.5, 150)) + 40;
 
+        // La curva sta nell'inviluppo dei punti di controllo: li si limita all'area visibile,
+        // così il cavo non esce dal rack (e non viene tagliato) sotto la fila inferiore.
+        const svg = document.getElementById('cable-canvas');
+        const maxY = svg && svg.clientHeight ? svg.clientHeight - 4 : Infinity;
         return {
-            c1: { x: p1.x, y: p1.y + slack },
-            c2: { x: p2.x, y: p2.y + slack }
+            c1: { x: p1.x, y: Math.min(p1.y + slack, Math.max(p1.y, maxY)) },
+            c2: { x: p2.x, y: Math.min(p2.y + slack, Math.max(p2.y, maxY)) }
         };
     }
 
@@ -1373,35 +1392,48 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // --- INTERAZIONE SPOSTAMENTO MODULI (DRAGGABLE) ---
+        // --- SPOSTAMENTO MODULI: si trascina dalla barra del titolo e si rilascia su uno slot ---
+        // Slot libero: il modulo vi si sposta. Slot occupato: i due moduli si scambiano di posto.
         rack.addEventListener('pointerdown', (e) => {
             if (e.button !== 0) return;
-            const panel = e.target.closest('.module-panel');
-            if (!panel || e.target.closest('.jack') || e.target.closest('.knob-container') || e.target.closest('select')) return;
-
+            const header = e.target.closest('.module-header');
+            if (!header) return;
+            const panel = header.closest('.module-panel');
             const moduleId = panel.id.replace('module-', '');
             const module = state.modules[moduleId];
+            e.preventDefault();
 
             const startX = e.clientX;
             const startY = e.clientY;
-            const initialModuleX = module.x;
-            const initialModuleY = module.y;
+            const initialX = module.x;
+            const initialY = module.y;
+            let targetSlot = state.slots.indexOf(moduleId);
+
+            panel.classList.add('dragging');
+            const marker = document.createElement('div');
+            marker.className = 'slot-marker';
+            marker.style.width = `${panel.offsetWidth}px`;
+            marker.style.height = `${panel.offsetHeight}px`;
+            rack.appendChild(marker);
+            const placeMarker = () => {
+                const pos = slotPosition(targetSlot);
+                marker.style.left = `${pos.x}px`;
+                marker.style.top = `${pos.y}px`;
+            };
+            placeMarker();
 
             const onModuleMove = (moveEv) => {
-                const dx = moveEv.clientX - startX;
-                const dy = moveEv.clientY - startY;
-
-                // Limiti calcolati sulle dimensioni reali: il pannello resta interamente nell'area utile.
                 const maxX = Math.max(0, rack.clientWidth - panel.offsetWidth);
                 const maxY = Math.max(0, rack.clientHeight - panel.offsetHeight);
-                const newX = Math.max(0, Math.min(maxX, initialModuleX + dx));
-                const newY = Math.max(0, Math.min(maxY, initialModuleY + dy));
-
-                module.x = newX;
-                module.y = newY;
+                const newX = Math.max(0, Math.min(maxX, initialX + moveEv.clientX - startX));
+                const newY = Math.max(0, Math.min(maxY, initialY + moveEv.clientY - startY));
                 panel.style.left = `${newX}px`;
                 panel.style.top = `${newY}px`;
-
+                const slot = nearestSlot(newX + panel.offsetWidth / 2, newY + panel.offsetHeight / 2, panel);
+                if (slot !== targetSlot) {
+                    targetSlot = slot;
+                    placeMarker();
+                }
                 renderCables();
             };
 
@@ -1409,6 +1441,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.removeEventListener('pointermove', onModuleMove);
                 document.removeEventListener('pointerup', onModuleUp);
                 document.removeEventListener('pointercancel', onModuleUp);
+                marker.remove();
+                panel.classList.remove('dragging');
+                moveToSlot(moduleId, targetSlot);
+                renderCables();
             };
 
             document.addEventListener('pointermove', onModuleMove);
@@ -1648,28 +1684,75 @@ document.addEventListener('DOMContentLoaded', () => {
         // INIT = nessun cavo collegato
     }
 
+    // Griglia di slot del rack: 7 colonne x 2 file (14 slot, 12 moduli)
+    const SLOTS = { cols: 7, rows: 2, x0: 15, pitchX: 170, y0: 15, pitchY: 290 };
+
+    function slotPosition(i) {
+        return {
+            x: SLOTS.x0 + (i % SLOTS.cols) * SLOTS.pitchX,
+            y: SLOTS.y0 + Math.floor(i / SLOTS.cols) * SLOTS.pitchY
+        };
+    }
+
+    // Slot il cui centro è più vicino al punto (cx, cy)
+    function nearestSlot(cx, cy, panel) {
+        let best = 0, bestD = Infinity;
+        for (let i = 0; i < SLOTS.cols * SLOTS.rows; i++) {
+            const p = slotPosition(i);
+            const d = Math.hypot(p.x + panel.offsetWidth / 2 - cx, p.y + panel.offsetHeight / 2 - cy);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        return best;
+    }
+
+    function applySlot(moduleId, slot) {
+        const m = state.modules[moduleId];
+        const pos = slotPosition(slot);
+        m.x = pos.x;
+        m.y = pos.y;
+        m.element.style.left = `${pos.x}px`;
+        m.element.style.top = `${pos.y}px`;
+    }
+
+    // Sposta un modulo nello slot indicato; se occupato, scambia i due moduli
+    function moveToSlot(moduleId, target) {
+        const from = state.slots.indexOf(moduleId);
+        const other = state.slots[target];
+        if (from === target) { applySlot(moduleId, from); return; }
+        state.slots[target] = moduleId;
+        state.slots[from] = other;
+        applySlot(moduleId, target);
+        if (other) applySlot(other, from);
+    }
+
     function buildSynthRack() {
         const container = document.getElementById('modules-rack');
         container.innerHTML = '';
 
-        // Posizionamento Layout Moduli nello Chassis (passo 170px per moduli larghezza 160px)
         // Due file: la prima segue il percorso del segnale audio, la seconda raccoglie controllo e modulazione
-        const ROW1 = 15;
-        const ROW2 = 405; // 15 + altezza pannello (360) + 30 px di spazio per il pendio dei cavi
-        state.modules['vco1'] = new VCOModule('vco1', 15, ROW1, 'VCO 1');
-        state.modules['vco2'] = new VCOModule('vco2', 185, ROW1, 'VCO 2');
-        state.modules['noise1'] = new NoiseModule('noise1', 355, ROW1);
-        state.modules['vcf1'] = new VCFModule('vcf1', 525, ROW1);
-        state.modules['vca1'] = new VCAModule('vca1', 695, ROW1);
-        state.modules['dly1'] = new DelayModule('dly1', 865, ROW1);
-        state.modules['out1'] = new MasterOutputModule('out1', 1035, ROW1);
-        state.modules['kbd1'] = new KeyboardControllerModule('kbd1', 15, ROW2);
-        state.modules['adsr1'] = new ADSRModule('adsr1', 185, ROW2, 'ADSR 1');
-        state.modules['adsr2'] = new ADSRModule('adsr2', 355, ROW2, 'ADSR 2');
-        state.modules['lfo1'] = new LFOModule('lfo1', 525, ROW2);
-        state.modules['att1'] = new AttenuatorModule('att1', 695, ROW2);
+        const layout = ['vco1', 'vco2', 'noise1', 'vcf1', 'vca1', 'dly1', 'out1',
+                        'kbd1', 'adsr1', 'adsr2', 'lfo1', 'att1', null, null];
+        state.slots = layout.slice();
+        const at = (id) => slotPosition(layout.indexOf(id));
+        const mk = (Cls, id, ...extra) => {
+            const p = at(id);
+            state.modules[id] = new Cls(id, p.x, p.y, ...extra);
+        };
+        mk(VCOModule, 'vco1', 'VCO 1');
+        mk(VCOModule, 'vco2', 'VCO 2');
+        mk(NoiseModule, 'noise1');
+        mk(VCFModule, 'vcf1');
+        mk(VCAModule, 'vca1');
+        mk(DelayModule, 'dly1');
+        mk(MasterOutputModule, 'out1');
+        mk(KeyboardControllerModule, 'kbd1');
+        mk(ADSRModule, 'adsr1', 'ADSR 1');
+        mk(ADSRModule, 'adsr2', 'ADSR 2');
+        mk(LFOModule, 'lfo1');
+        mk(AttenuatorModule, 'att1');
 
         Object.values(state.modules).forEach(m => {
+            m.mergeJackRows();
             container.appendChild(m.element);
         });
 

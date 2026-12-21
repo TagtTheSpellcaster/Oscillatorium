@@ -173,7 +173,7 @@ body {
 .rack-viewport {
     position: relative;
     width: 100%;
-    height: 800px; /* due file di moduli */
+    height: 580px; /* due file di moduli da 260 px + 30 px di spazio per i cavi */
     background: #111;
     border: 3px solid #000;
     border-radius: 4px;
@@ -215,22 +215,35 @@ body {
    ========================================================================== */
 .module-panel {
     position: absolute;
-    width: 160px;
-    height: 360px; /* Pannelli resi più corti */
+    width: 150px;
+    height: 260px; /* pannelli compatti */
     background: var(--panel-bg);
     border: 2px solid var(--panel-border);
     box-shadow: 3px 5px 15px rgba(0,0,0,0.7), inset 1px 1px 0 var(--panel-inset);
     border-radius: 2px;
     display: flex;
     flex-direction: column;
-    padding: 14px 6px 6px 6px;
+    padding: 10px 6px 5px 6px;
     box-sizing: border-box;
-    cursor: grab;
+    cursor: default;
     touch-action: none; /* il trascinamento di moduli, jack e manopole non deve essere preso dallo scroll */
 }
 
-.module-panel:active {
-    cursor: grabbing;
+.module-panel.dragging {
+    z-index: 60;
+    opacity: 0.92;
+    box-shadow: 6px 10px 24px rgba(0,0,0,0.85), inset 1px 1px 0 var(--panel-inset);
+}
+
+/* Slot di destinazione durante il trascinamento di un modulo */
+.slot-marker {
+    position: absolute;
+    z-index: 40;
+    box-sizing: border-box;
+    border: 2px dashed var(--accent-gold);
+    border-radius: 2px;
+    background: rgba(212, 175, 55, 0.12);
+    pointer-events: none;
 }
 
 /* Viti Metalliche */
@@ -251,8 +264,14 @@ body {
     text-align: center;
     border-bottom: 2px solid #333;
     padding-bottom: 2px;
-    margin-bottom: 4px;
-    pointer-events: none;
+    margin-bottom: 3px;
+    cursor: grab;          /* maniglia di trascinamento del modulo */
+    touch-action: none;
+    user-select: none;
+}
+
+.module-header:active {
+    cursor: grabbing;
 }
 
 .module-title {
@@ -265,9 +284,18 @@ body {
 .module-content {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
     flex-grow: 1;
     justify-content: space-between;
+    min-height: 0;
+}
+
+/* Manopole su due colonne (ATT/OFFSET) */
+.knob-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 0;
+    justify-items: center;
 }
 
 .control-group {
@@ -314,8 +342,8 @@ body {
    ========================================================================== */
 .knob-container {
     position: relative;
-    width: 28px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
     cursor: ns-resize;
 }
 
@@ -337,7 +365,7 @@ body {
     left: 50%;
     transform: translateX(-50%);
     width: 2px;
-    height: 7px;
+    height: 6px;
     background: #fff;
     border-radius: 2px;
     box-shadow: 0 0 2px rgba(0,0,0,0.8);
@@ -349,6 +377,8 @@ body {
 .jacks-row {
     display: flex;
     justify-content: space-around;
+    flex-wrap: wrap;
+    gap: 2px 0;
     width: 100%;
     border-top: 1px solid #888;
     padding-top: 3px;
@@ -413,6 +443,7 @@ body {
     font-size: 7px;
     font-weight: 900;
     color: #111;
+    white-space: nowrap;
 }
 
 /* Indicatore LED */
