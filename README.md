@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.0**
+**Version 1.4**
 
 A virtual modular synthesizer that runs in the browser. It is written in plain JavaScript on top of the Web Audio API, with no dependencies and no build step. Modules are connected with patch cables, as on a hardware modular synth, and the sound is produced by the signal path you build.
 
