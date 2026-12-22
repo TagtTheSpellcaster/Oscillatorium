@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.7
+ * Version 1.8
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -1315,6 +1315,319 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // --- 12. SEQUENCER MODULE ---
+    // 16 steps. Each step has a pitch (semitones from C4, -12..+24) and a gate on/off.
+    // Own clock (TEMPO and RATE), RUN/STOP button, outputs PITCH CV and GATE OUT like the ARPEGGIATOR.
+    // The key last pressed on the keyboard transposes the whole sequence (C4 = no transposition).
+    class SequencerModule extends BaseModule {
+        static get STEPS() { return 16; }
+        static get MIN() { return -12; }
+        static get MAX() { return 24; }
+
+        constructor(id, x, y) {
+            super(id, 'SEQUENCER', x, y);
+            this.fixed = true; // placed in the third row over two slots; not movable
+            this.span = 2;
+
+            const N = SequencerModule.STEPS;
+            this.pitch = new Array(N).fill(0);
+            this.gate = new Array(N).fill(true);
+            this.length = N;
+            this.division = 4;      // steps per beat: 1 = 1/4, 2 = 1/8, 4 = 1/16
+            this.tempo = 120;
+            this.gateLength = 0.5;
+            this.keyTrans = true;
+            this.transpose = 0;     // note index of the last key pressed, relative to C4
+
+            this.cvPitchSource = state.audioCtx.createConstantSource();
+            this.cvPitchSource.offset.value = 0;
+            this.cvPitchSource.start();
+            this.gateTargets = new Set();
+            this.gateOn = false;
+
+            this.running = false;
+            this.step = 0;
+            this.currentPitch = 0;
+            this.nextTime = 0;
+            this.timer = 0;
+            this.gateTimer = 0;
+
+            this.registerJack('pitchOut', 'PITCH CV', CONFIG.jackTypes.CV_OUT, this.cvPitchSource);
+            this.registerJack('gateOut', 'GATE OUT', CONFIG.jackTypes.GATE_OUT, {
+                connectGate: (target) => {
+                    this.gateTargets.add(target);
+                    if (this.gateOn && typeof target.triggerGate === 'function') target.triggerGate(true);
+                },
+                disconnectGate: (target) => {
+                    if (this.gateTargets.delete(target) && typeof target.triggerGate === 'function') {
+                        target.triggerGate(false);
+                    }
+                }
+            });
+
+            this.render();
+        }
+
+        static noteName(semitones) {
+            const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+            const n = ((semitones % 12) + 12) % 12;
+            return names[n] + (4 + Math.floor(semitones / 12));
+        }
+
+        render() {
+            const panel = this.renderBase(320);
+            panel.classList.add('module-wide');
+
+            const readout = document.createElement('span');
+            readout.className = 'seq-readout';
+            panel.querySelector('.module-header').appendChild(readout);
+            this.readout = readout;
+
+            const content = document.createElement('div');
+            content.className = 'module-content';
+
+            // --- steps ---
+            const steps = document.createElement('div');
+            steps.className = 'seq-steps';
+            this.bars = []; this.gateBtns = []; this.cols = [];
+            const N = SequencerModule.STEPS, MIN = SequencerModule.MIN, MAX = SequencerModule.MAX;
+
+            for (let i = 0; i < N; i++) {
+                const col = document.createElement('div');
+                col.className = 'seq-col';
+
+                const bar = document.createElement('div');
+                bar.className = 'seq-bar';
+                bar.tabIndex = 0;
+                bar.setAttribute('role', 'slider');
+                bar.setAttribute('aria-label', `Step ${i + 1} pitch`);
+                bar.setAttribute('aria-valuemin', String(MIN));
+                bar.setAttribute('aria-valuemax', String(MAX));
+                const fill = document.createElement('div');
+                fill.className = 'seq-fill';
+                bar.appendChild(fill);
+                const mark = document.createElement('div');
+                mark.className = 'seq-zero'; // marks C4
+                bar.appendChild(mark);
+
+                const fromPointer = (e) => {
+                    const r = bar.getBoundingClientRect();
+                    const t = 1 - (e.clientY - r.top) / r.height;
+                    this.setPitch(i, Math.round(MIN + t * (MAX - MIN)));
+                };
+                bar.addEventListener('pointerdown', (e) => {
+                    e.preventDefault();
+                    bar.setPointerCapture(e.pointerId);
+                    bar.dataset.drag = '1';
+                    fromPointer(e);
+                });
+                bar.addEventListener('pointermove', (e) => {
+                    if (bar.dataset.drag) fromPointer(e);
+                    this.showReadout(i);
+                });
+                const end = () => { delete bar.dataset.drag; };
+                bar.addEventListener('pointerup', end);
+                bar.addEventListener('pointercancel', end);
+                bar.addEventListener('pointerenter', () => this.showReadout(i));
+                bar.addEventListener('pointerleave', () => { if (!bar.dataset.drag) this.showReadout(-1); });
+                bar.addEventListener('dblclick', () => this.setPitch(i, 0));
+                bar.addEventListener('wheel', (e) => {
+                    e.preventDefault();
+                    if (e.deltaY === 0) return;
+                    this.setPitch(i, this.pitch[i] + (e.deltaY < 0 ? 1 : -1) * (e.shiftKey ? 12 : 1));
+                    scheduleAutosave();
+                }, { passive: false });
+                bar.addEventListener('keydown', (e) => {
+                    let v = null;
+                    if (e.key === 'ArrowUp' || e.key === 'ArrowRight') v = this.pitch[i] + (e.shiftKey ? 12 : 1);
+                    else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') v = this.pitch[i] - (e.shiftKey ? 12 : 1);
+                    else if (e.key === 'Home') v = MIN;
+                    else if (e.key === 'End') v = MAX;
+                    if (v === null) return;
+                    e.preventDefault();
+                    this.setPitch(i, v);
+                    scheduleAutosave();
+                });
+
+                const gbtn = document.createElement('button');
+                gbtn.className = 'seq-gate';
+                gbtn.type = 'button';
+                gbtn.setAttribute('aria-label', `Step ${i + 1} gate`);
+                gbtn.addEventListener('click', () => { this.setGateStep(i, !this.gate[i]); scheduleAutosave(); });
+
+                const num = document.createElement('span');
+                num.className = 'seq-num';
+                num.textContent = String(i + 1);
+
+                col.appendChild(bar); col.appendChild(gbtn); col.appendChild(num);
+                steps.appendChild(col);
+                this.bars.push(bar); this.gateBtns.push(gbtn); this.cols.push(col);
+
+                // Saved with the patch like any other control: P1..P16 (pitch), G1..G16 (gate)
+                this.controls['P' + (i + 1)] = {
+                    kind: 'knob', get: () => this.pitch[i],
+                    set: (v) => this.setPitch(i, v), reset: () => this.setPitch(i, 0)
+                };
+                this.controls['G' + (i + 1)] = {
+                    kind: 'select', get: () => (this.gate[i] ? 'on' : 'off'),
+                    set: (v) => { if (v === 'on' || v === 'off') this.setGateStep(i, v === 'on'); },
+                    reset: () => this.setGateStep(i, true)
+                };
+            }
+            content.appendChild(steps);
+
+            // --- transport and parameters ---
+            const row = document.createElement('div');
+            row.className = 'seq-row';
+
+            const run = document.createElement('button');
+            run.className = 'btn btn-small seq-run';
+            run.type = 'button';
+            run.textContent = 'RUN';
+            run.addEventListener('click', () => { initAudioContext(); this.running ? this.stop() : this.start(); });
+            this.runBtn = run;
+            row.appendChild(run);
+
+            row.appendChild(this.createKnobElement('TEMPO (BPM)', 40, 240, 120, 1, (v) => { this.tempo = v; }));
+            row.appendChild(this.createKnobElement('STEPS', 1, N, N, 1, (v) => { this.length = v; this.refreshSteps(); }));
+            row.appendChild(this.createKnobElement('GATE LEN', 0.1, 0.95, 0.5, 0.01, (v) => { this.gateLength = v; }));
+
+            const sel = document.createElement('div');
+            sel.className = 'seq-selects';
+            const mkSelect = (label, options, def, apply) => {
+                const g = document.createElement('div');
+                g.className = 'control-group';
+                g.innerHTML = `<span class="control-label">${label}</span>`;
+                const select = document.createElement('select');
+                select.className = 'module-select';
+                select.innerHTML = options.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
+                select.addEventListener('change', (e) => apply(e.target.value));
+                this.registerSelectControl(label, select, def, apply);
+                g.appendChild(select);
+                return g;
+            };
+            sel.appendChild(mkSelect('RATE', [['1', '1/4'], ['2', '1/8'], ['4', '1/16']], '4', (v) => { this.division = parseInt(v, 10); }));
+            sel.appendChild(mkSelect('KEY TRANSPOSE', [['on', 'ON'], ['off', 'OFF']], 'on', (v) => {
+                this.keyTrans = v === 'on';
+                if (!this.keyTrans) this.transpose = 0;
+            }));
+            row.appendChild(sel);
+            content.appendChild(row);
+
+            const jacksRow = document.createElement('div');
+            jacksRow.className = 'jacks-row';
+            jacksRow.appendChild(this.createJackElement('pitchOut'));
+            jacksRow.appendChild(this.createJackElement('gateOut'));
+            content.appendChild(jacksRow);
+
+            panel.appendChild(content);
+            this.refreshSteps();
+        }
+
+        showReadout(i) {
+            if (i < 0) { this.readout.textContent = ''; return; }
+            const p = this.pitch[i];
+            this.readout.textContent = `STEP ${i + 1}: ${SequencerModule.noteName(p)}${this.gate[i] ? '' : ' (REST)'}`;
+        }
+
+        // Redraws every column (pitch bar, gate lamp, steps outside the sequence length)
+        refreshSteps() {
+            if (!this.bars) return;
+            const MIN = SequencerModule.MIN, MAX = SequencerModule.MAX;
+            for (let i = 0; i < SequencerModule.STEPS; i++) {
+                const t = (this.pitch[i] - MIN) / (MAX - MIN);
+                this.bars[i].firstChild.style.height = `${(t * 100).toFixed(1)}%`;
+                this.bars[i].style.setProperty('--zero', `${(((0 - MIN) / (MAX - MIN)) * 100).toFixed(1)}%`);
+                this.bars[i].setAttribute('aria-valuenow', String(this.pitch[i]));
+                this.bars[i].title = SequencerModule.noteName(this.pitch[i]);
+                this.gateBtns[i].classList.toggle('on', this.gate[i]);
+                this.cols[i].classList.toggle('out-of-range', i >= this.length);
+            }
+        }
+
+        setPitch(i, v) {
+            if (!Number.isFinite(v)) return;
+            v = Math.max(SequencerModule.MIN, Math.min(SequencerModule.MAX, Math.round(v)));
+            this.pitch[i] = v;
+            this.refreshSteps();
+            if (this.readout && this.readout.textContent) this.showReadout(i);
+        }
+
+        setGateStep(i, on) {
+            this.gate[i] = !!on;
+            this.refreshSteps();
+        }
+
+        // Key pressed on the keyboard (note index relative to C4): transposes the sequence
+        keyOn(noteIndex) {
+            if (!this.keyTrans) return;
+            this.transpose = noteIndex;
+            if (this.running) this.applyPitch();
+        }
+
+        // Pitch CV: step pitch + transposition + keyboard octave shift + pitch bend, 1 V/octave
+        applyPitch() {
+            const kbd = state.modules['kbd1'];
+            const bend = kbd ? kbd.bend : 0;
+            const idx = this.currentPitch + this.transpose + state.octaveOffset * 12 + bend;
+            this.cvPitchSource.offset.setValueAtTime(idx / 12.0, state.audioCtx.currentTime);
+        }
+
+        setGate(active) {
+            if (this.gateOn === active) return;
+            this.gateOn = active;
+            this.gateTargets.forEach(t => {
+                if (typeof t.triggerGate === 'function') t.triggerGate(active);
+            });
+        }
+
+        start() {
+            if (this.running) return;
+            this.running = true;
+            this.step = 0;
+            this.nextTime = state.audioCtx.currentTime;
+            this.runBtn.textContent = 'STOP';
+            this.runBtn.classList.add('is-running');
+            this.tick();
+        }
+
+        stop() {
+            this.running = false;
+            clearTimeout(this.timer);
+            clearTimeout(this.gateTimer);
+            this.setGate(false);
+            if (this.runBtn) {
+                this.runBtn.textContent = 'RUN';
+                this.runBtn.classList.remove('is-running');
+            }
+            if (this.cols) this.cols.forEach(c => c.classList.remove('playing'));
+        }
+
+        tick() {
+            if (!this.running) return;
+            const i = this.step % this.length;
+            this.cols.forEach((c, k) => c.classList.toggle('playing', k === i));
+
+            const dur = 60 / this.tempo / this.division;
+            clearTimeout(this.gateTimer);
+            if (this.gate[i]) {
+                this.currentPitch = this.pitch[i];
+                this.applyPitch();
+                this.setGate(true);
+                this.gateTimer = setTimeout(() => this.setGate(false), dur * this.gateLength * 1000);
+            } else {
+                this.setGate(false); // rest
+            }
+            this.step = i + 1;
+
+            // Next step on an exact grid; if the page was throttled and time was lost, resynchronise
+            const now = state.audioCtx.currentTime;
+            this.nextTime += dur;
+            if (this.nextTime < now) this.nextTime = now + dur;
+            this.timer = setTimeout(() => this.tick(), Math.max(0, (this.nextTime - now) * 1000));
+        }
+    }
+
     // ==========================================================================
     // 4. PATCH & CABLE SYSTEM
     // ==========================================================================
@@ -1697,7 +2010,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Highlighting and removal (double-click) rely on findCableAt, which measures the distance
         // from the cable. On controls (jacks, knobs, selects) double-click keeps its meaning
         // (e.g. knob reset) and does not remove cables.
-        const CONTROL_SELECTOR = '.jack, .knob-container, select';
+        const CONTROL_SELECTOR = '.jack, .knob-container, select, .seq-bar, .seq-gate';
         state.hoverPatchId = null;
         let hoverFrame = 0;
 
@@ -1741,6 +2054,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const panel = header.closest('.module-panel');
             const moduleId = panel.id.replace('module-', '');
             const module = state.modules[moduleId];
+            if (module.fixed) return; // fixed modules (the SEQUENCER) are not movable
             e.preventDefault();
 
             const startX = e.clientX;
@@ -2059,6 +2373,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         const arp = state.modules['arp1'];
         if (arp) arp.noteOn(noteIndex);
+        const seq = state.modules['seq1'];
+        if (seq) seq.keyOn(noteIndex);
     }
 
     function triggerNoteOff(noteIndex) {
@@ -2211,11 +2527,36 @@ document.addEventListener('DOMContentLoaded', () => {
             state.modules['adsr1'].setControl('RELEASE', 0.15);
             state.modules['dly1'].setControl('TIME (MS)', 375);
         }
+        else if (name === 'sequence') {
+            // SEQUENCE: SEQUENCER -> VCO / ADSR, then filter, VCA and delay. Press RUN on the SEQUENCER.
+            connectPatch('seq1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('seq1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('vca1', 'audioOut', 'dly1', 'audioIn');
+            connectPatch('dly1', 'audioOut', 'out1', 'audioIn');
+            const seq = state.modules['seq1'];
+            const pitches = [-12, -12, 0, -12, -12, 0, -12, -9, -12, -12, 0, -12, -12, 3, -12, -7];
+            const rests = [3, 11]; // steps (0-based) left silent
+            pitches.forEach((p, i) => { seq.setControl('P' + (i + 1), p); seq.setControl('G' + (i + 1), rests.includes(i) ? 'off' : 'on'); });
+            seq.setControl('TEMPO (BPM)', 118);
+            seq.setControl('GATE LEN', 0.45);
+            state.modules['vco1'].setControl('WAVEFORM', 'sawtooth');
+            state.modules['vcf1'].setControl('CUTOFF', 700);
+            state.modules['vcf1'].setControl('RESONANCE', 6);
+            state.modules['adsr1'].setControl('ATTACK', 0.005);
+            state.modules['adsr1'].setControl('DECAY', 0.2);
+            state.modules['adsr1'].setControl('SUSTAIN', 0.1);
+            state.modules['adsr1'].setControl('RELEASE', 0.1);
+            state.modules['dly1'].setControl('TIME (MS)', 380);
+            state.modules['dly1'].setControl('MIX', 0.2);
+        }
         // INIT = no cables connected
     }
 
-    // Rack slot grid: 7 columns x 2 rows (14 slots, 14 modules)
-    const SLOTS = { cols: 7, rows: 2, x0: 15, pitchX: 170, y0: 15, pitchY: 290 };
+    // Rack slot grid: 7 columns x 3 rows (21 slots). The SEQUENCER is fixed over slots 14-15 (third row, left).
+    const SLOTS = { cols: 7, rows: 3, x0: 15, pitchX: 170, y0: 15, pitchY: 290 };
 
     function slotPosition(i) {
         return {
@@ -2225,9 +2566,23 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Slot whose centre is nearest to the point (cx, cy)
+    // Slots taken by fixed modules (the module itself and the extra slots of a wide one): not a drop target
+    function blockedSlots() {
+        const blocked = new Set();
+        Object.values(state.modules).forEach(m => {
+            if (!m.fixed) return;
+            const at = state.slots.indexOf(m.id);
+            if (at < 0) return;
+            for (let k = 0; k < (m.span || 1); k++) blocked.add(at + k);
+        });
+        return blocked;
+    }
+
     function nearestSlot(cx, cy, panel) {
         let best = 0, bestD = Infinity;
+        const blocked = blockedSlots();
         for (let i = 0; i < SLOTS.cols * SLOTS.rows; i++) {
+            if (blocked.has(i)) continue;
             const p = slotPosition(i);
             const d = Math.hypot(p.x + panel.offsetWidth / 2 - cx, p.y + panel.offsetHeight / 2 - cy);
             if (d < bestD) { bestD = d; best = i; }
@@ -2263,6 +2618,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // Two rows: the first follows the audio signal path, the second collects control and modulation
         const layout = ['vco1', 'vco2', 'noise1', 'vcf1', 'vca1', 'dly1', 'out1',
                         'kbd1', 'arp1', 'adsr1', 'adsr2', 'lfo1', 'att1', 'mix1'];
+        // Third row: the wide SEQUENCER (2 slots, fixed) and five free slots for future modules
+        layout.push('seq1', null, null, null, null, null, null);
         state.slots = layout.slice();
         const at = (id) => slotPosition(layout.indexOf(id));
         const mk = (Cls, id, ...extra) => {
@@ -2283,6 +2640,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mk(AttenuatorModule, 'att1');
         mk(ArpeggiatorModule, 'arp1');
         mk(MixerModule, 'mix1');
+        mk(SequencerModule, 'seq1');
 
         Object.values(state.modules).forEach(m => {
             m.mergeJackRows();
@@ -2407,6 +2765,10 @@ document.addEventListener('DOMContentLoaded', () => {
           text: 'Sends part of the output of the delay back to its input, so the echo repeats and fades away gradually.' },
         { id: 'noise', match: ['noise'], title: 'Noise',
           text: 'A random signal with no pitch. White noise has the same energy at all frequencies and sounds like a hiss; pink noise has more energy in the lows and sounds softer.' },
+        { id: 'sequencer', match: ['sequencer', 'sequence'], title: 'Sequencer',
+          text: 'Plays a stored pattern of notes automatically, one step after another, at a set tempo. Each step has a pitch and can be turned off to make a rest.' },
+        { id: 'rest', match: ['rests?'], title: 'Rest',
+          text: 'A step with no note: the gate stays off and the sequencer is silent for that step.' },
         { id: 'arpeggiator', match: ['arpeggiator', 'arpeggio'], title: 'Arpeggiator',
           text: 'Plays the notes of a chord one after another, in a repeating pattern, instead of all at once.' },
         { id: 'hold', cs: true, match: ['HOLD'], title: 'Hold (arpeggiator)',
@@ -2633,6 +2995,30 @@ document.addEventListener('DOMContentLoaded', () => {
             ]
         },
         {
+            title: 'Sequencer',
+            summary: 'A 16-step pattern played automatically.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'What it does', focus: ['seq1'], text:
+                    `<p>A sequencer plays a pattern of up to 16 steps by itself, one step after the other. Each step has a <b>pitch</b> (the bar: drag it up or down, the line marks C4) and a <b>gate</b> (the red lamp under the bar: when it is off the step is a <b>rest</b>).</p>
+                     <p>Like the ARPEGGIATOR it has its own <b>PITCH CV</b> and <b>GATE OUT</b>, so it replaces the KEYBOARD cables.</p>` },
+                { title: 'SEQUENCER → VCO and ADSR', focus: ['seq1'],
+                  need: [['seq1', 'pitchOut', 'vco1', 'cvPitch'], ['seq1', 'gateOut', 'adsr1', 'gateIn']],
+                  forbid: [C_PITCH_VCO1, C_GATE_ADSR1], text:
+                    `<p>Connect <b>PITCH CV</b> of the SEQUENCER to <b>PITCH CV</b> of VCO 1 and its <b>GATE OUT</b> to <b>GATE IN</b> of ADSR 1. Remove the two KEYBOARD cables to the same inputs (dashed).</p>` },
+                { title: 'Run it', focus: ['seq1'], play: true, text:
+                    `<p>Press <b>RUN</b> on the SEQUENCER: the white frame shows the step being played. Drag the bars to change the notes while it plays and click the lamps to turn steps on and off. <b>STOP</b> halts it.</p>` },
+                { title: 'Controls', focus: ['seq1'], text:
+                    `<ul>
+                       <li><b>TEMPO (BPM)</b> and <b>RATE</b>: speed, and the note value of each step (1/4, 1/8, 1/16).</li>
+                       <li><b>STEPS</b>: how many steps are played (1 to 16); the others are dimmed.</li>
+                       <li><b>GATE LEN</b>: how long each note is held inside its step.</li>
+                       <li><b>KEY TRANSPOSE</b>: with ON, the last key you press on the keyboard transposes the whole pattern (C4 = no change).</li>
+                     </ul>
+                     <p>The SEQUENCE preset is a complete example: load it and press RUN.</p>` }
+            ]
+        },
+        {
             title: 'Modulation wheel',
             summary: 'A hand-controlled CV: filter and vibrato.',
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
@@ -2663,6 +3049,7 @@ document.addEventListener('DOMContentLoaded', () => {
                        <li><b>ADSR 1, ADSR 2</b>: turn a gate into an envelope CV.</li>
                        <li><b>LFO</b>: slow periodic CV; AMOUNT CV adds a CV to its amount.</li>
                        <li><b>ARPEGGIATOR</b>: plays the held keys one after another; has its own PITCH CV and GATE OUT.</li>
+                       <li><b>SEQUENCER</b>: 16 steps, each with a pitch and a gate; RUN starts it; own PITCH CV and GATE OUT.</li>
                        <li><b>ATT/OFFSET</b>: two channels that scale, invert or shift a CV.</li>
                      </ul>` },
                 { title: 'Processing and output', text:
@@ -2692,7 +3079,7 @@ document.addEventListener('DOMContentLoaded', () => {
                        <li>If there is a VCA, it must receive a CV (ADSR ENV OUT → CV IN) or have <b>INITIAL GAIN</b> &gt; 0. With both at zero it stays silent.</li>
                        <li>The ADSR only fires if it receives the <b class="t-gate">gate</b>: KEYBOARD GATE OUT → ADSR GATE IN.</li>
                        <li>With SUSTAIN at 0 the sound dies right after the decay.</li>
-                       <li>With the ARPEGGIATOR in the chain, notes only sound while keys are held (or with HOLD on).</li>
+                       <li>With the ARPEGGIATOR in the chain, notes only sound while keys are held (or with HOLD on). With the SEQUENCER, press RUN.</li>
                      </ol>` },
                 { title: 'Filter and pitch', text:
                     `<ol start="7">
@@ -3065,7 +3452,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const slots = data.slots;
             if (Array.isArray(slots) && slots.length === state.slots.length) {
                 const used = slots.filter(s => s !== null);
-                if (used.length === ids.length && ids.every(id => used.includes(id))) {
+                // Fixed modules must stay where they are, with their extra slots empty
+                const fixedOk = Object.values(state.modules).filter(m => m.fixed).every(m => {
+                    const at = state.slots.indexOf(m.id);
+                    for (let k = 0; k < (m.span || 1); k++) {
+                        if (k === 0 ? slots[at] !== m.id : slots[at + k] !== null) return false;
+                    }
+                    return true;
+                });
+                if (fixedOk && used.length === ids.length && ids.every(id => used.includes(id))) {
                     state.slots = slots.slice();
                     state.slots.forEach((id, i) => { if (id) applySlot(id, i); });
                 }

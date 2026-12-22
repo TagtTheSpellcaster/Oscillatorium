@@ -173,7 +173,7 @@ body {
 .rack-viewport {
     position: relative;
     width: 100%;
-    height: 580px; /* two rows of 260 px modules + 30 px of space for the cables */
+    height: 870px; /* three rows of 260 px modules + 30 px between them for the cables */
     background: #111;
     border: 3px solid #000;
     border-radius: 4px;
@@ -925,4 +925,113 @@ body {
     margin-bottom: 3px;
     color: var(--accent-gold);
     font-size: 12px;
+}
+
+
+/* ==========================================================================
+   SEQUENCER (wide module)
+   ========================================================================== */
+.module-wide .module-header { position: relative; cursor: default; }
+.module-wide .module-header:active { cursor: default; }
+
+.seq-readout {
+    position: absolute;
+    right: 2px;
+    top: 1px;
+    font-size: 8px;
+    font-family: monospace;
+    color: #333;
+}
+
+.seq-steps {
+    display: flex;
+    gap: 2px;
+    justify-content: center;
+}
+
+.seq-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    width: 17px;
+}
+
+.seq-col.out-of-range { opacity: 0.3; }
+
+.seq-bar {
+    position: relative;
+    width: 15px;
+    height: 92px;
+    background: #222;
+    border: 1px solid #111;
+    border-radius: 2px;
+    cursor: ns-resize;
+    touch-action: none;
+    outline: none;
+    overflow: hidden;
+    box-shadow: inset 0 1px 3px rgba(0,0,0,0.8);
+}
+
+.seq-bar:focus-visible { box-shadow: 0 0 0 2px var(--accent-gold); }
+
+.seq-fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: linear-gradient(180deg, #e6c34a, #a07f1c);
+    pointer-events: none;
+}
+
+/* thin line at C4 */
+.seq-zero {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: var(--zero, 33%);
+    height: 1px;
+    background: rgba(255,255,255,0.55);
+    pointer-events: none;
+}
+
+.seq-gate {
+    width: 15px;
+    height: 9px;
+    padding: 0;
+    border: 1px solid #111;
+    border-radius: 2px;
+    background: var(--led-off);
+    cursor: pointer;
+}
+
+.seq-gate.on {
+    background: var(--led-on);
+    box-shadow: 0 0 5px var(--led-on);
+}
+
+.seq-num {
+    font-size: 7px;
+    font-weight: bold;
+    color: #444;
+}
+
+.seq-col.playing .seq-num { color: #c00; }
+.seq-col.playing .seq-bar { box-shadow: 0 0 0 2px #fff, inset 0 1px 3px rgba(0,0,0,0.8); }
+
+.seq-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 4px;
+}
+
+.seq-run { min-width: 40px; }
+.seq-run.is-running { background: var(--accent-red); color: #fff; }
+
+.seq-selects {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    width: 78px;
 }

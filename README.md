@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.7**
+**Version 1.8**
 
 A virtual modular synthesizer that runs in the browser. It is written in plain JavaScript on top of the Web Audio API, with no dependencies and no build step. Modules are connected with patch cables, as on a hardware modular synth, and the sound is produced by the signal path you build.
 
@@ -22,14 +22,14 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 
 ## Features
 
-- 14 modules: 2 VCOs, noise generator, 4-channel mixer, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller (with modulation wheel), arpeggiator and output.
+- 15 modules: 2 VCOs, noise generator, 4-channel mixer, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller (with modulation wheel), arpeggiator, 16-step sequencer and output.
 - Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
 - Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
-- Modules can be rearranged in a 7 × 2 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules.
-- Eight presets, including an empty patch (INIT).
+- Modules can be rearranged in a 7 × 3 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules. The wide SEQUENCER is fixed at the left of the third row (two slots); the other slots of that row are free.
+- Nine presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
-- Integrated interactive tutorial with twelve lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
+- Integrated interactive tutorial with thirteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
 
 ## Running it
@@ -42,7 +42,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 
 1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
 2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
-3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 11 lists what to check.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 12 lists what to check.
 4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
 
 ## User interface
@@ -225,6 +225,28 @@ Plays the keys you hold one after another in a repeating pattern. It reads the h
 - The − OCT / + OCT buttons and pitch bend also apply to the arpeggiator.
 - Timing uses JavaScript timers. In a background tab browsers throttle timers, so the tempo may become irregular while the tab is hidden.
 
+### SEQUENCER
+
+A 16-step sequencer with its own clock. Each step has a **pitch** (the bar: drag it up or down; the thin line marks C4; the range is C3 to C6, i.e. −12 to +24 semitones) and a **gate** (the lamp under the bar: off = the step is a rest). While you move the pointer over a bar the title shows the step and its note name. The mouse wheel over a bar changes the pitch by a semitone (Shift: an octave), the arrow keys do the same on a focused bar, and a double click resets the step to C4.
+
+| Control | Range | Default |
+|---|---|---|
+| RUN / STOP | button | stopped |
+| TEMPO (BPM) | 40 to 240 | 120 |
+| STEPS | 1 to 16 | 16 |
+| GATE LEN | 0.1 to 0.95 | 0.5 |
+| RATE | 1/4, 1/8, 1/16 | 1/16 |
+| KEY TRANSPOSE | ON, OFF | ON |
+
+Jacks: **PITCH CV** (out), **GATE OUT**. Connect them to the VCO pitch input and to the gate input of an envelope, in place of the KEYBOARD cables (two cables on one input are summed).
+
+- **RUN** always starts from step 1. The sequencer is stopped when the program starts or a patch is loaded, even if it was running when the patch was saved.
+- With **KEY TRANSPOSE** ON, the last key pressed on the keyboard (screen, computer or MIDI) transposes the whole pattern by its distance from C4. It stays in effect after the key is released. The − OCT / + OCT buttons and pitch bend also apply.
+- Steps beyond **STEPS** are dimmed and skipped.
+- The pitches and gates of all 16 steps are saved with the patch.
+- The module is wide (two slots) and cannot be moved; it is fixed at the left of the third row.
+- Like the arpeggiator, the clock uses JavaScript timers, which browsers slow down in a background tab.
+
 ### OUTPUT
 
 | Control | Range | Default |
@@ -244,6 +266,7 @@ Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds abou
 | DUAL VCO | Two oscillators, VCO 2 detuned by 8 cents, balanced in the MIXER and sent to the filter. |
 | FILTER ENVELOPE | ADSR 2 → ATT/OFFSET → VCF cutoff: the filter opens and closes on each note. |
 | NOISE + DELAY | Noise through a band-pass filter, short envelope, then delay: a percussive sound with echo. |
+| SEQUENCE | SEQUENCER (16 steps, a bass pattern with two rests, 118 BPM, 1/16) driving VCO 1 and ADSR 1, then filter, VCA and delay. Press RUN on the SEQUENCER. |
 | ARPEGGIO | ARPEGGIATOR (UP/DOWN, 1/16, 2 octaves, HOLD ON) driving VCO 1 and ADSR 1, with a short envelope and delay. |
 
 ## Saving and loading patches
@@ -264,7 +287,7 @@ The file is plain JSON and contains no audio:
 }
 ```
 
-(`slots` lists the 14 rack positions, left to right and top to bottom; `null` is an empty slot. Both lists are shortened here.)
+(`slots` lists the 21 rack positions, left to right and top to bottom; `null` is an empty slot. Both lists are shortened here.)
 
 ## Keyboard
 
