@@ -1,6 +1,6 @@
 /**
- * ORGANUM MODULARE - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.0
+ * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
+ * Version 1.5
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -2783,9 +2783,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================================================
     // 8c. PATCH STORAGE (autosave, SAVE / LOAD as a JSON file)
     // ==========================================================================
-    const PATCH_FORMAT = 'organum-modulare-patch';
+    const PATCH_FORMAT = 'oscillatorium-patch';
+    const LEGACY_PATCH_FORMAT = 'organum-modulare-patch'; // files saved under the previous name
     const PATCH_VERSION = 1;
-    const STORAGE_KEY = 'organum-modulare:autosave';
+    const STORAGE_KEY = 'oscillatorium:autosave';
+    const LEGACY_STORAGE_KEY = 'organum-modulare:autosave';
     const MAX_CABLES = 200;
     let autosaveTimer = 0;
 
@@ -2823,8 +2825,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Applies a patch object. Unknown modules, jacks and controls are skipped; invalid data throws.
     function applyPatch(data) {
-        if (!data || typeof data !== 'object' || data.format !== PATCH_FORMAT) {
-            throw new Error('not an Organum Modulare patch file');
+        if (!data || typeof data !== 'object' || (data.format !== PATCH_FORMAT && data.format !== LEGACY_PATCH_FORMAT)) {
+            throw new Error('not an Oscillatorium patch file');
         }
         if (data.version !== PATCH_VERSION) {
             throw new Error(`unsupported patch version (${data.version})`);
@@ -2901,7 +2903,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Restores the last autosaved patch. Returns false if there is none or it is invalid.
     function restoreAutosave() {
         let raw = null;
-        try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { return false; }
+        try { raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY); } catch (e) { return false; }
         if (!raw) return false;
         try {
             applyPatch(JSON.parse(raw));
@@ -2917,12 +2919,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'organum-modulare-patch.json';
+        a.download = 'oscillatorium-patch.json';
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        showToast('Patch saved as organum-modulare-patch.json');
+        showToast('Patch saved as oscillatorium-patch.json');
     }
 
     function importPatchFile(file) {
@@ -2942,7 +2944,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Note on/off, pitch bend (±2 semitones) and "all notes off". Velocity is not used.
     // MIDI note 60 (C4) is the same as the virtual-keyboard C4, and the - OCT / + OCT buttons
     // transpose the MIDI notes too.
-    const MIDI_KEY = 'organum-modulare:midi';
+    const MIDI_KEY = 'oscillatorium:midi';
+    const LEGACY_MIDI_KEY = 'organum-modulare:midi';
     const MIDI = { access: null, deviceId: 'all', channel: 0, held: new Set(), bend: 0 };
 
     function midiSetStatus(text) {
@@ -3077,7 +3080,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         try {
-            const saved = JSON.parse(localStorage.getItem(MIDI_KEY) || 'null');
+            const saved = JSON.parse(localStorage.getItem(MIDI_KEY) || localStorage.getItem(LEGACY_MIDI_KEY) || 'null');
             if (saved) {
                 if (typeof saved.device === 'string') MIDI.deviceId = saved.device;
                 if (Number.isInteger(saved.channel) && saved.channel >= 0 && saved.channel <= 16) MIDI.channel = saved.channel;

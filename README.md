@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.4**
+**Version 1.5**
 
 A virtual modular synthesizer that runs in the browser. It is written in plain JavaScript on top of the Web Audio API, with no dependencies and no build step. Modules are connected with patch cables, as on a hardware modular synth, and the sound is produced by the signal path you build.
 
@@ -248,7 +248,7 @@ Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds abou
 
 ## Saving and loading patches
 
-- **SAVE** downloads the whole state of the rack as `organum-modulare-patch.json`: cables, the value of every knob and selector, and the position of every module.
+- **SAVE** downloads the whole state of the rack as `oscillatorium-patch.json`: cables, the value of every knob and selector, and the position of every module.
 - **LOAD** reads such a file and replaces the current patch. If the file is not a valid patch, nothing is changed and a message is shown. Modules, jacks and controls that the file mentions but the synth does not have are ignored. The preset menu shows **CUSTOM PATCH** after a load.
 - **Autosave.** The patch is also stored automatically in the browser (`localStorage`) a moment after every change, and is restored the next time you press START SYNTH. **RESET PATCH** returns to BASIC SYNTH. The autosave belongs to the browser profile and to the page address: it is not shared between browsers or computers (use SAVE for that), and it is lost if you clear the site data.
 
@@ -256,7 +256,7 @@ The file is plain JSON and contains no audio:
 
 ```json
 {
-  "format": "organum-modulare-patch",
+  "format": "oscillatorium-patch",
   "version": 1,
   "cables": [["kbd1", "pitchOut", "vco1", "cvPitch"]],
   "controls": { "vco1": { "WAVEFORM": "sawtooth", "OCTAVE": 0 } },
@@ -265,6 +265,8 @@ The file is plain JSON and contains no audio:
 ```
 
 (`slots` lists the 14 rack positions, left to right and top to bottom; `null` is an empty slot. Both lists are shortened here.)
+
+Patch files and the autosave made under the previous name of the program (format `organum-modulare-patch`) are still accepted.
 
 ## Keyboard
 
