@@ -266,8 +266,6 @@ The file is plain JSON and contains no audio:
 
 (`slots` lists the 14 rack positions, left to right and top to bottom; `null` is an empty slot. Both lists are shortened here.)
 
-Patch files and the autosave made under the previous name of the program (format `organum-modulare-patch`) are still accepted.
-
 ## Keyboard
 
 The computer keys are mapped by physical position, so they work with any keyboard layout. The home row plays the white keys and the row above the black keys, starting from C:
