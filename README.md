@@ -22,14 +22,14 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 
 ## Features
 
-- 12 modules: 2 VCOs, noise generator, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller and output.
+- 13 modules: 2 VCOs, noise generator, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller, arpeggiator and output.
 - Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
 - Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
 - Modules can be rearranged in a 7 × 2 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules.
-- Seven presets, including an empty patch (INIT).
+- Eight presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
-- Integrated interactive tutorial with ten lessons.
+- Integrated interactive tutorial with eleven lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
 
 ## Running it
@@ -42,7 +42,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 
 1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
 2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
-3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 9 lists what to check.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 10 lists what to check.
 4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
 
 ## User interface
@@ -188,6 +188,25 @@ Repeats pass through a 4 kHz low-pass filter, so each repeat is darker than the 
 
 Sends the pitch of the held key and the gate. Jacks: **PITCH CV** (out), **GATE OUT**. The gate can be connected to several inputs at once. With several keys held, the last pressed note sounds; releasing it returns to the previous held key without retriggering the envelope.
 
+### ARPEGGIATOR
+
+Plays the keys you hold one after another in a repeating pattern. It reads the held keys directly from the keyboard (on-screen, computer or MIDI) without a cable, and has its own output jacks: **PITCH CV** and **GATE OUT**. To use it, connect them to the VCO pitch input and to the gate input of an envelope, in place of the KEYBOARD cables (two cables on one input are summed).
+
+| Control | Range | Default |
+|---|---|---|
+| PATTERN | UP, DOWN, UP/DOWN, PLAYED | UP |
+| RATE | 1/4, 1/8, 1/16 | 1/8 |
+| HOLD | OFF, ON | OFF |
+| TEMPO (BPM) | 40 to 240 | 120 |
+| OCTAVES | 1 to 3 | 1 |
+| GATE LEN | 0.1 to 0.95 | 0.5 |
+
+- PLAYED repeats the notes in the order they were pressed.
+- With HOLD ON the notes stay in the pattern after the keys are released, and new keys are added; switching HOLD to OFF clears them. This is the way to arpeggiate with the mouse, which can press only one key at a time.
+- The output is monophonic: one note at a time.
+- The − OCT / + OCT buttons and pitch bend also apply to the arpeggiator.
+- Timing uses JavaScript timers. In a background tab browsers throttle timers, so the tempo may become irregular while the tab is hidden.
+
 ### OUTPUT
 
 | Control | Range | Default |
@@ -207,6 +226,7 @@ Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds abou
 | DUAL VCO | Two oscillators, VCO 2 detuned by 8 cents, summed at the filter input. |
 | FILTER ENVELOPE | ADSR 2 → ATT/OFFSET → VCF cutoff: the filter opens and closes on each note. |
 | NOISE + DELAY | Noise through a band-pass filter, short envelope, then delay: a percussive sound with echo. |
+| ARPEGGIO | ARPEGGIATOR (UP/DOWN, 1/16, 2 octaves, HOLD ON) driving VCO 1 and ADSR 1, with a short envelope and delay. |
 
 ## Saving and loading patches
 

@@ -38,7 +38,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const TUT = {
         open: false, lesson: null, intro: false, step: 0, busy: false, noteSeen: false,
         completed: new Set(), hintPatches: new Set(), placed: false, raf: 0,
-        el: null, body: null, btn: null
+        el: null, body: null, btn: null, tip: null, tipFor: null
     };
 
     const state = {
@@ -999,6 +999,8 @@ document.addEventListener('DOMContentLoaded', () => {
         setBend(semitones) {
             this.bend = semitones;
             this.cvPitchSource.offset.setTargetAtTime((this.noteIndex + semitones) / 12.0, state.audioCtx.currentTime, 0.01);
+            const arp = state.modules['arp1'];
+            if (arp) arp.applyPitch();
         }
 
         playNote(noteIndex) {
@@ -1015,6 +1017,190 @@ document.addEventListener('DOMContentLoaded', () => {
             this.gateTargets.forEach(target => {
                 if (typeof target.triggerGate === 'function') target.triggerGate(false);
             });
+        }
+    }
+
+    // --- 11. ARPEGGIATOR MODULE ---
+    // Turns the keys held on KEYBOARD into a repeating sequence of single notes. It has its own
+    // PITCH CV and GATE OUT, to be patched in place of the KEYBOARD ones. The held keys reach it
+    // directly (no cable), the way a hardware arpeggiator sits between the keys and the voice.
+    class ArpeggiatorModule extends BaseModule {
+        constructor(id, x, y) {
+            super(id, 'ARPEGGIATOR', x, y);
+
+            this.cvPitchSource = state.audioCtx.createConstantSource();
+            this.cvPitchSource.offset.value = 0;
+            this.cvPitchSource.start();
+
+            this.gateTargets = new Set();
+            this.gateOn = false;
+
+            this.notes = [];          // sounding notes (note indexes, like state.activeNotes), in the order played
+            this.physical = new Set(); // keys physically held right now
+            this.hold = false;
+            this.pattern = 'up';
+            this.division = 2;        // steps per beat: 1 = 1/4, 2 = 1/8, 4 = 1/16
+            this.tempo = 120;
+            this.octaves = 1;
+            this.gateLength = 0.5;
+
+            this.running = false;
+            this.step = 0;
+            this.nextTime = 0;
+            this.currentNote = 0;
+            this.timer = 0;
+            this.gateTimer = 0;
+
+            this.registerJack('pitchOut', 'PITCH CV', CONFIG.jackTypes.CV_OUT, this.cvPitchSource);
+            this.registerJack('gateOut', 'GATE OUT', CONFIG.jackTypes.GATE_OUT, {
+                connectGate: (target) => {
+                    this.gateTargets.add(target);
+                    if (this.gateOn && typeof target.triggerGate === 'function') target.triggerGate(true);
+                },
+                disconnectGate: (target) => {
+                    if (this.gateTargets.delete(target) && typeof target.triggerGate === 'function') {
+                        target.triggerGate(false);
+                    }
+                }
+            });
+
+            this.render();
+        }
+
+        makeSelect(label, options, defaultValue, apply) {
+            const group = document.createElement('div');
+            group.className = 'control-group';
+            group.innerHTML = `<span class="control-label">${label}</span>`;
+            const select = document.createElement('select');
+            select.className = 'module-select';
+            select.innerHTML = options.map(([v, text]) => `<option value="${v}">${text}</option>`).join('');
+            select.addEventListener('change', (e) => apply(e.target.value));
+            this.registerSelectControl(label, select, defaultValue, apply);
+            group.appendChild(select);
+            return group;
+        }
+
+        render() {
+            const panel = this.renderBase();
+            const content = document.createElement('div');
+            content.className = 'module-content';
+
+            content.appendChild(this.makeSelect('PATTERN',
+                [['up', 'UP'], ['down', 'DOWN'], ['updown', 'UP/DOWN'], ['played', 'PLAYED']],
+                'up', (v) => { this.pattern = v; }));
+
+            const row = document.createElement('div');
+            row.className = 'select-row';
+            row.appendChild(this.makeSelect('RATE',
+                [['1', '1/4'], ['2', '1/8'], ['4', '1/16']],
+                '2', (v) => { this.division = parseInt(v, 10); }));
+            row.appendChild(this.makeSelect('HOLD',
+                [['off', 'OFF'], ['on', 'ON']],
+                'off', (v) => this.setHold(v === 'on')));
+            content.appendChild(row);
+
+            const knobGrid = document.createElement('div');
+            knobGrid.className = 'knob-grid';
+            knobGrid.appendChild(this.createKnobElement('TEMPO (BPM)', 40, 240, 120, 1, (v) => { this.tempo = v; }));
+            knobGrid.appendChild(this.createKnobElement('OCTAVES', 1, 3, 1, 1, (v) => { this.octaves = v; }));
+            knobGrid.appendChild(this.createKnobElement('GATE LEN', 0.1, 0.95, 0.5, 0.01, (v) => { this.gateLength = v; }));
+            content.appendChild(knobGrid);
+
+            const jacksRow = document.createElement('div');
+            jacksRow.className = 'jacks-row';
+            jacksRow.appendChild(this.createJackElement('pitchOut'));
+            jacksRow.appendChild(this.createJackElement('gateOut'));
+            content.appendChild(jacksRow);
+
+            panel.appendChild(content);
+        }
+
+        // The notes of the current cycle, according to PATTERN and OCTAVES
+        sequence() {
+            const base = this.pattern === 'played' ? this.notes : [...this.notes].sort((a, b) => a - b);
+            const asc = [];
+            for (let o = 0; o < this.octaves; o++) base.forEach(n => asc.push(n + 12 * o));
+            if (this.pattern === 'down') return asc.reverse();
+            if (this.pattern === 'updown') return asc.length > 2 ? asc.concat(asc.slice(1, -1).reverse()) : asc;
+            return asc;
+        }
+
+        stepDuration() {
+            return 60 / this.tempo / this.division;
+        }
+
+        // Pitch CV for the current note: 1V/octave, with the keyboard octave shift and the MIDI pitch bend
+        applyPitch() {
+            const kbd = state.modules['kbd1'];
+            const bend = kbd ? kbd.bend : 0;
+            const idx = this.currentNote + state.octaveOffset * 12 + bend;
+            this.cvPitchSource.offset.setValueAtTime(idx / 12.0, state.audioCtx.currentTime);
+        }
+
+        setGate(active) {
+            if (this.gateOn === active) return;
+            this.gateOn = active;
+            this.gateTargets.forEach(t => {
+                if (typeof t.triggerGate === 'function') t.triggerGate(active);
+            });
+        }
+
+        noteOn(noteIndex) {
+            if (!this.notes.includes(noteIndex)) this.notes.push(noteIndex);
+            this.physical.add(noteIndex);
+            this.start();
+        }
+
+        noteOff(noteIndex) {
+            this.physical.delete(noteIndex);
+            if (this.hold) return;
+            this.notes = this.notes.filter(n => n !== noteIndex);
+            if (this.notes.length === 0) this.stop();
+        }
+
+        // HOLD on: released keys keep sounding and new keys are added. HOLD off: only the held keys remain.
+        setHold(on) {
+            this.hold = on;
+            if (!on) {
+                this.notes = this.notes.filter(n => this.physical.has(n));
+                if (this.notes.length === 0) this.stop();
+            }
+        }
+
+        start() {
+            if (this.running) return;
+            this.running = true;
+            this.step = 0;
+            this.nextTime = state.audioCtx.currentTime;
+            this.tick();
+        }
+
+        stop() {
+            this.running = false;
+            clearTimeout(this.timer);
+            clearTimeout(this.gateTimer);
+            this.setGate(false);
+        }
+
+        tick() {
+            if (!this.running) return;
+            const seq = this.sequence();
+            if (seq.length === 0) { this.stop(); return; }
+
+            this.currentNote = seq[this.step % seq.length];
+            this.step++;
+            this.applyPitch();
+            this.setGate(true);
+
+            const dur = this.stepDuration();
+            clearTimeout(this.gateTimer);
+            this.gateTimer = setTimeout(() => this.setGate(false), dur * this.gateLength * 1000);
+
+            // Next step on an exact grid; if the page was throttled and time was lost, resynchronise
+            const now = state.audioCtx.currentTime;
+            this.nextTime += dur;
+            if (this.nextTime < now) this.nextTime = now + dur;
+            this.timer = setTimeout(() => this.tick(), Math.max(0, (this.nextTime - now) * 1000));
         }
     }
 
@@ -1601,12 +1787,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (kbdModule) {
             kbdModule.playNote(calculatedIndex);
         }
+        const arp = state.modules['arp1'];
+        if (arp) arp.noteOn(noteIndex);
     }
 
     function triggerNoteOff(noteIndex) {
         const wasActive = state.activeNotes.delete(noteIndex);
         highlightKey(noteIndex, false);
         if (!wasActive) return; // release of a note that is not held (e.g. pointerleave): nothing to do
+
+        const arp = state.modules['arp1'];
+        if (arp) arp.noteOff(noteIndex);
 
         if (state.activeNotes.size === 0) {
             const kbdModule = state.modules['kbd1'];
@@ -1726,10 +1917,33 @@ document.addEventListener('DOMContentLoaded', () => {
             state.modules['dly1'].setControl('FEEDBACK', 0.5);
             state.modules['dly1'].setControl('MIX', 0.4);
         }
+        else if (name === 'arpeggio') {
+            // ARPEGGIO: held keys -> ARPEGGIATOR -> VCO / ADSR, then filter, VCA and delay
+            connectPatch('arp1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('arp1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('vca1', 'audioOut', 'dly1', 'audioIn');
+            connectPatch('dly1', 'audioOut', 'out1', 'audioIn');
+            state.modules['arp1'].setControl('PATTERN', 'updown');
+            state.modules['arp1'].setControl('RATE', '4');
+            state.modules['arp1'].setControl('HOLD', 'on'); // keys can be clicked one by one with the mouse
+            state.modules['arp1'].setControl('TEMPO (BPM)', 110);
+            state.modules['arp1'].setControl('OCTAVES', 2);
+            state.modules['arp1'].setControl('GATE LEN', 0.4);
+            state.modules['vcf1'].setControl('CUTOFF', 900);
+            state.modules['vcf1'].setControl('RESONANCE', 4);
+            state.modules['adsr1'].setControl('ATTACK', 0.005);
+            state.modules['adsr1'].setControl('DECAY', 0.18);
+            state.modules['adsr1'].setControl('SUSTAIN', 0.2);
+            state.modules['adsr1'].setControl('RELEASE', 0.15);
+            state.modules['dly1'].setControl('TIME (MS)', 375);
+        }
         // INIT = no cables connected
     }
 
-    // Rack slot grid: 7 columns x 2 rows (14 slots, 12 modules)
+    // Rack slot grid: 7 columns x 2 rows (14 slots, 13 modules)
     const SLOTS = { cols: 7, rows: 2, x0: 15, pitchX: 170, y0: 15, pitchY: 290 };
 
     function slotPosition(i) {
@@ -1777,7 +1991,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Two rows: the first follows the audio signal path, the second collects control and modulation
         const layout = ['vco1', 'vco2', 'noise1', 'vcf1', 'vca1', 'dly1', 'out1',
-                        'kbd1', 'adsr1', 'adsr2', 'lfo1', 'att1', null, null];
+                        'kbd1', 'arp1', 'adsr1', 'adsr2', 'lfo1', 'att1', null];
         state.slots = layout.slice();
         const at = (id) => slotPosition(layout.indexOf(id));
         const mk = (Cls, id, ...extra) => {
@@ -1796,6 +2010,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mk(ADSRModule, 'adsr2', 'ADSR 2');
         mk(LFOModule, 'lfo1');
         mk(AttenuatorModule, 'att1');
+        mk(ArpeggiatorModule, 'arp1');
 
         Object.values(state.modules).forEach(m => {
             m.mergeJackRows();
@@ -1839,6 +2054,151 @@ document.addEventListener('DOMContentLoaded', () => {
     const C_VCA_OUT = ['vca1', 'audioOut', 'out1', 'audioIn'];
     const C_GATE_ADSR1 = ['kbd1', 'gateOut', 'adsr1', 'gateIn'];
     const C_ENV_VCA = ['adsr1', 'envOut', 'vca1', 'cvIn'];
+
+    // --- Glossary: terms underlined in the lesson texts, explained in a tooltip ---
+    // `match` are regular-expression sources; `cs: true` makes the match case-sensitive (acronyms).
+    // Only the first occurrence of each term in the text of a step is underlined.
+    const GLOSSARY = [
+        { id: 'vco', cs: true, match: ['VCO'], title: 'VCO – Voltage-Controlled Oscillator',
+          text: 'The sound source. It generates a repeating wave (sine, triangle, sawtooth or square); the frequency of the wave is the pitch of the note, and a control voltage can change it.' },
+        { id: 'vcf', cs: true, match: ['VCF'], title: 'VCF – Voltage-Controlled Filter',
+          text: 'Removes part of the sound. A low-pass filter lets the low frequencies through and attenuates the highs, making the sound darker. A control voltage can move its cutoff.' },
+        { id: 'vca', cs: true, match: ['VCA'], title: 'VCA – Voltage-Controlled Amplifier',
+          text: 'Controls the volume. Its gain follows a control voltage, usually an envelope, so that each note fades in and out instead of sounding all the time.' },
+        { id: 'lfo', cs: true, match: ['LFO'], title: 'LFO – Low-Frequency Oscillator',
+          text: 'An oscillator too slow to be heard as a note (here 0.1 to 20 Hz). It is used as a control voltage to make something move periodically: pitch (vibrato), cutoff (wah) and so on.' },
+        { id: 'adsr', cs: true, match: ['ADSR'], title: 'ADSR – Attack, Decay, Sustain, Release',
+          text: 'An envelope generator. When a key goes down it outputs a control voltage that rises (attack), falls (decay) to a held level (sustain) and, when the key is released, returns to zero (release).' },
+        { id: 'cv', cs: true, match: ['CV'], title: 'CV – Control Voltage',
+          text: 'A signal that carries no sound: it controls a parameter of another module, such as pitch, cutoff or volume.' },
+        { id: 'gate', match: ['gate'], title: 'Gate',
+          text: 'A signal that is on while a key is held and off otherwise. It tells envelopes when to start and when to release.' },
+        { id: 'envelope', match: ['envelopes?'], title: 'Envelope',
+          text: 'A shape that unfolds over time each time a gate arrives. Applied to volume it gives a note its beginning and end; applied to the cutoff it makes the timbre change during the note.' },
+        { id: 'attack', cs: true, match: ['ATTACK'], title: 'Attack',
+          text: 'Time the envelope takes to rise from zero to its peak after the key is pressed. Long = the sound fades in.' },
+        { id: 'decay', cs: true, match: ['DECAY'], title: 'Decay',
+          text: 'Time the envelope takes to fall from the peak to the sustain level while the key is still held.' },
+        { id: 'sustain', cs: true, match: ['SUSTAIN'], title: 'Sustain',
+          text: 'The level the envelope holds as long as the key is down. It is a level, not a time.' },
+        { id: 'release', cs: true, match: ['RELEASE'], title: 'Release',
+          text: 'Time the envelope takes to fall to zero after the key is released: the tail of the note.' },
+        { id: 'oscillator', match: ['oscillators?', 'oscillates?'], title: 'Oscillator',
+          text: 'A circuit that produces a repeating wave. Fast ones make audible notes (see VCO); slow ones are used for control (see LFO).' },
+        { id: 'waveform', match: ['waveforms?'], title: 'Waveform',
+          text: 'The shape of one cycle of a wave. It decides the timbre: sine is pure, triangle is soft, square is hollow, sawtooth is bright and buzzy.' },
+        { id: 'timbre', match: ['timbre'], title: 'Timbre',
+          text: 'The character of a sound that distinguishes two instruments playing the same note. In a synthesizer it depends mainly on the harmonics the sound contains.' },
+        { id: 'pitch', match: ['pitch'], title: 'Pitch',
+          text: 'How high or low a note sounds. It is set by the frequency of the oscillator.' },
+        { id: 'octave', match: ['octaves?'], title: 'Octave',
+          text: 'The interval between a note and the same note at double the frequency: 12 semitones.' },
+        { id: 'voct', match: ['1 V/octave'], title: '1 V/octave',
+          text: 'The usual standard for pitch control voltages: each additional volt raises the pitch by one octave. Here one unit of CV is one octave, so one semitone is 1/12.' },
+        { id: 'semitone', match: ['semitones?'], title: 'Semitone',
+          text: 'The smallest step on a keyboard: from one key to the next, white or black. 12 semitones make an octave.' },
+        { id: 'cents', match: ['cents?'], title: 'Cent',
+          text: 'A unit of pitch: 100 cents are a semitone and 1200 cents an octave.' },
+        { id: 'detune', match: ['detune'], title: 'Detune',
+          text: 'A small deliberate error in tuning. Two oscillators slightly detuned beat against each other, which thickens the sound.' },
+        { id: 'filter', match: ['filters?'], title: 'Filter',
+          text: 'A module that attenuates part of the frequency spectrum of a sound.' },
+        { id: 'cutoff', match: ['cutoff'], title: 'Cutoff',
+          text: 'The frequency where a filter starts to act. In a low-pass filter, frequencies above it are attenuated.' },
+        { id: 'resonance', match: ['resonance'], title: 'Resonance',
+          text: 'Boosts the frequencies around the cutoff. High values give a whistling, "wow" character.' },
+        { id: 'lowpass', cs: true, match: ['LOWPASS', 'low-pass'], title: 'Low-pass',
+          text: 'Passes frequencies below the cutoff and attenuates the ones above it. The most common synth filter: lowering the cutoff darkens the sound.' },
+        { id: 'highpass', cs: true, match: ['HIGHPASS', 'high-pass'], title: 'High-pass',
+          text: 'The opposite of low-pass: attenuates frequencies below the cutoff and keeps the highs. The sound gets thinner.' },
+        { id: 'bandpass', cs: true, match: ['BANDPASS', 'band-pass'], title: 'Band-pass',
+          text: 'Keeps only a band of frequencies around the cutoff and attenuates both the lows and the highs.' },
+        { id: 'modulation', match: ['modulat(?:e|es|ed|ing|ion)'], title: 'Modulation',
+          text: 'Using one signal (an LFO, an envelope...) to change a parameter of a module over time.' },
+        { id: 'vibrato', match: ['vibrato'], title: 'Vibrato',
+          text: 'A small, slow, periodic variation of pitch, like a singer or a violinist adds to a long note.' },
+        { id: 'wah', match: ['wah'], title: 'Wah',
+          text: 'A periodic sweep of the filter cutoff, like the wah-wah guitar pedal.' },
+        { id: 'jack', match: ['jacks?'], title: 'Jack',
+          text: 'A socket where a cable plugs in. Outputs send a signal out, inputs receive one.' },
+        { id: 'patch', match: ['patch(?:es)?'], title: 'Patch',
+          text: 'The set of cables (and knob settings) that defines a sound. "To patch" means to connect modules with cables.' },
+        { id: 'attoffset', cs: true, match: ['ATT/OFFSET'], title: 'ATT/OFFSET – Attenuator and offset',
+          text: 'Scales a control voltage (makes it weaker, or inverts it with a negative level) and can add a fixed value to it.' },
+        { id: 'delay', match: ['delay'], title: 'Delay',
+          text: 'An effect that repeats the sound after a set time, like an echo.' },
+        { id: 'feedback', match: ['feedback'], title: 'Feedback',
+          text: 'Sends part of the output of the delay back to its input, so the echo repeats and fades away gradually.' },
+        { id: 'noise', match: ['noise'], title: 'Noise',
+          text: 'A random signal with no pitch. White noise has the same energy at all frequencies and sounds like a hiss; pink noise has more energy in the lows and sounds softer.' },
+        { id: 'arpeggiator', match: ['arpeggiator', 'arpeggio'], title: 'Arpeggiator',
+          text: 'Plays the notes of a chord one after another, in a repeating pattern, instead of all at once.' },
+        { id: 'hold', cs: true, match: ['HOLD'], title: 'Hold (arpeggiator)',
+          text: 'When on, the notes keep sounding after the keys are released, and new keys are added. Switching it off clears them.' }
+    ];
+    GLOSSARY.forEach(t => { t.re = new RegExp('\\b(?:' + t.match.join('|') + ')\\b', t.cs ? '' : 'i'); });
+
+    // Wraps the first occurrence of every glossary term inside the lesson text of the panel
+    function tutorialMarkTerms(root) {
+        const seen = new Set();
+        const markNode = (textNode) => {
+            let node = textNode;
+            for (;;) {
+                const text = node.nodeValue;
+                let best = null;
+                for (const t of GLOSSARY) {
+                    if (seen.has(t.id)) continue;
+                    const m = t.re.exec(text);
+                    if (m && (!best || m.index < best.index || (m.index === best.index && m[0].length > best.len))) {
+                        best = { t, index: m.index, len: m[0].length };
+                    }
+                }
+                if (!best) return;
+                seen.add(best.t.id);
+                const matched = node.splitText(best.index);
+                const rest = matched.splitText(best.len);
+                const span = document.createElement('span');
+                span.className = 't-term';
+                span.tabIndex = 0;
+                span.dataset.term = best.t.id;
+                span.textContent = matched.nodeValue;
+                matched.replaceWith(span);
+                node = rest;
+            }
+        };
+        root.querySelectorAll('.t-text, .t-lead').forEach(box => {
+            const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, {
+                acceptNode: (n) => n.parentElement.closest('button, .t-term') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+            });
+            const nodes = [];
+            while (walker.nextNode()) nodes.push(walker.currentNode);
+            nodes.forEach(markNode);
+        });
+    }
+
+    // Tooltip shared by all terms
+    function tutorialShowTip(termEl) {
+        const def = GLOSSARY.find(t => t.id === termEl.dataset.term);
+        if (!def || !TUT.tip) return;
+        const tip = TUT.tip;
+        tip.innerHTML = `<b>${def.title}</b><span>${def.text}</span>`;
+        tip.hidden = false;
+        TUT.tipFor = termEl;
+
+        const r = termEl.getBoundingClientRect();
+        const tw = tip.offsetWidth, th = tip.offsetHeight;
+        let left = r.left + r.width / 2 - tw / 2;
+        left = Math.max(8, Math.min(window.innerWidth - tw - 8, left));
+        let top = r.top - th - 8;
+        if (top < 8) top = r.bottom + 8; // not enough room above: show below
+        tip.style.left = `${Math.round(left)}px`;
+        tip.style.top = `${Math.round(top)}px`;
+    }
+
+    function tutorialHideTip() {
+        if (TUT.tip) TUT.tip.hidden = true;
+        TUT.tipFor = null;
+    }
 
     const TUTORIAL_LESSONS = [
         {
@@ -1967,6 +2327,31 @@ document.addEventListener('DOMContentLoaded', () => {
             ]
         },
         {
+            title: 'Arpeggiator',
+            summary: 'Playing a chord one note at a time, automatically.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'What it does', focus: ['arp1'], text:
+                    `<p>An arpeggiator takes the keys you hold and plays them one after another, over and over, in a pattern. It has its own <b>PITCH CV</b> and <b>GATE OUT</b>; the held keys reach it directly, with no cable.</p>
+                     <p>Since it takes the place of the keyboard as the source of pitch and gate, the KEYBOARD cables must be replaced by the ARPEGGIATOR ones.</p>` },
+                { title: 'ARPEGGIATOR → VCO and ADSR', focus: ['arp1'],
+                  need: [['arp1', 'pitchOut', 'vco1', 'cvPitch'], ['arp1', 'gateOut', 'adsr1', 'gateIn']],
+                  forbid: [C_PITCH_VCO1, C_GATE_ADSR1], text:
+                    `<p>Connect <b>PITCH CV</b> of ARPEGGIATOR to <b>PITCH CV</b> of VCO 1 and its <b>GATE OUT</b> to <b>GATE IN</b> of ADSR 1. Remove the two KEYBOARD cables to the same inputs (dashed): two cables on one input would be summed.</p>` },
+                { title: 'Play a chord', focus: ['arp1'], play: true, text:
+                    `<p>Hold several keys together (for example A, D and G on the computer keyboard, or a chord on a MIDI keyboard): the notes are repeated one by one.</p>
+                     <p>With the mouse you can only press one key at a time: set <b>HOLD</b> to ON and click the keys one after another, so they keep sounding. Set HOLD to OFF to clear them.</p>` },
+                { title: 'Pattern and speed', focus: ['arp1'], text:
+                    `<ul>
+                       <li><b>PATTERN</b>: UP, DOWN, UP/DOWN, or PLAYED (the order in which you pressed the keys).</li>
+                       <li><b>RATE</b> and <b>TEMPO (BPM)</b>: the note value of each step (1/4, 1/8 or 1/16) and the speed in beats per minute.</li>
+                       <li><b>OCTAVES</b>: repeats the pattern 1 to 3 octaves higher.</li>
+                       <li><b>GATE LEN</b>: how long each note is held inside its step; short values sound staccato.</li>
+                     </ul>
+                     <p>The ARPEGGIO preset is a complete example.</p>` }
+            ]
+        },
+        {
             title: 'Module guide',
             summary: 'Quick reference. Read-only.',
             reset: false,
@@ -1981,6 +2366,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `<ul>
                        <li><b>ADSR 1, ADSR 2</b>: turn a gate into an envelope CV.</li>
                        <li><b>LFO</b>: slow periodic CV.</li>
+                       <li><b>ARPEGGIATOR</b>: plays the held keys one after another; has its own PITCH CV and GATE OUT.</li>
                        <li><b>ATT/OFFSET</b>: two channels that scale, invert or shift a CV.</li>
                      </ul>` },
                 { title: 'Processing and output', text:
@@ -2009,6 +2395,7 @@ document.addEventListener('DOMContentLoaded', () => {
                        <li>If there is a VCA, it must receive a CV (ADSR ENV OUT → CV IN) or have <b>INITIAL GAIN</b> &gt; 0. With both at zero it stays silent.</li>
                        <li>The ADSR only fires if it receives the <b class="t-gate">gate</b>: KEYBOARD GATE OUT → ADSR GATE IN.</li>
                        <li>With SUSTAIN at 0 the sound dies right after the decay.</li>
+                       <li>With the ARPEGGIATOR in the chain, notes only sound while keys are held (or with HOLD on).</li>
                      </ol>` },
                 { title: 'Filter and pitch', text:
                     `<ol start="7">
@@ -2090,7 +2477,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (TUT.lesson === null) html = tutorialMenuHtml();
         else if (TUT.intro) html = tutorialIntroHtml();
         else html = tutorialStepHtml();
+        tutorialHideTip();
         TUT.body.innerHTML = html;
+        tutorialMarkTerms(TUT.body);
         updateMuteButtons();
         tutorialApplyHints();
     }
@@ -2127,7 +2516,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (step.play) reqs += `<li class="${TUT.noteSeen ? 'ok' : 'todo'}">${TUT.noteSeen ? '✓' : '○'} play a note</li>`;
         const mutedNote = step.play && state.muted ?
             '<p class="t-warn">The output is muted: press <button class="btn btn-small" data-act="mute">UNMUTE</button> to hear the notes.</p>' : '';
-        const status = done && (step.need || step.forbid || step.play) ? `<div class="t-done">✓ Step completed</div>${step.done || ''}` : '';
+        const status = done && (step.need || step.forbid || step.play) ? `<div class="t-done">✓ Step completed</div>${step.done ? `<div class="t-text">${step.done}</div>` : ''}` : '';
         const canSolve = (step.need || step.forbid) && !done;
         return `<div class="t-crumb"><a data-act="menu">← Lessons</a><span>${TUT.lesson}. ${l.title} · ${TUT.step + 1}/${l.steps.length}</span></div>
                 <h3>${step.title}</h3>
@@ -2256,6 +2645,27 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => { tutorialToggle(); btn.blur(); });
 
         panel.addEventListener('click', tutorialOnClick);
+
+        const tip = document.createElement('div');
+        tip.id = 'tutorial-tip';
+        tip.className = 'tutorial-tip';
+        tip.setAttribute('role', 'tooltip');
+        tip.hidden = true;
+        document.body.appendChild(tip);
+        TUT.tip = tip;
+
+        // Glossary tooltips: hover and keyboard focus; a tap toggles it on touch screens
+        const termOf = (e) => e.target.closest && e.target.closest('.t-term');
+        TUT.body.addEventListener('mouseover', (e) => { const t = termOf(e); if (t) tutorialShowTip(t); });
+        TUT.body.addEventListener('mouseout', (e) => { if (termOf(e)) tutorialHideTip(); });
+        TUT.body.addEventListener('focusin', (e) => { const t = termOf(e); if (t) tutorialShowTip(t); });
+        TUT.body.addEventListener('focusout', (e) => { if (termOf(e)) tutorialHideTip(); });
+        TUT.body.addEventListener('click', (e) => {
+            const t = termOf(e);
+            if (!t) return;
+            if (TUT.tipFor === t && e.pointerType === 'touch') tutorialHideTip(); else tutorialShowTip(t);
+        });
+        TUT.body.addEventListener('scroll', tutorialHideTip);
 
         // The panel is moved by dragging its header
         const header = panel.querySelector('.tutorial-header');

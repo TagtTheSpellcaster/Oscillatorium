@@ -801,3 +801,54 @@ body {
 .t-mute:hover:not(:disabled) { background: #3a3a3a; }
 .t-mute:disabled { opacity: 0.4; cursor: not-allowed; }
 .t-mute.is-muted:hover:not(:disabled) { background: #d44637; }
+
+
+/* Two selects side by side (ARPEGGIATOR) */
+.select-row {
+    display: flex;
+    gap: 4px;
+    width: 100%;
+}
+
+.select-row .control-group {
+    flex: 1;
+    min-width: 0;
+}
+
+
+/* Glossary terms in the tutorial and their tooltip */
+.t-term {
+    border-bottom: 1px dotted var(--accent-gold);
+    cursor: help;
+    outline: none;
+}
+
+.t-term:hover,
+.t-term:focus {
+    color: #fff;
+    background: rgba(212, 175, 55, 0.18);
+}
+
+.tutorial-tip {
+    position: fixed;
+    z-index: 700;
+    width: 280px;
+    padding: 8px 10px;
+    background: #111;
+    color: #ddd;
+    border: 1px solid var(--accent-gold);
+    border-radius: 3px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.8);
+    font-size: 11px;
+    line-height: 1.45;
+    pointer-events: none;
+}
+
+.tutorial-tip[hidden] { display: none; }
+
+.tutorial-tip b {
+    display: block;
+    margin-bottom: 3px;
+    color: var(--accent-gold);
+    font-size: 12px;
+}
