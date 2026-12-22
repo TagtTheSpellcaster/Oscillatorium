@@ -495,9 +495,77 @@ body {
     gap: 8px;
 }
 
+.keyboard-body {
+    display: flex;
+    align-items: stretch;
+}
+
+/* Wooden end blocks on both sides of the keys; the left one holds the wheels */
+.wheel-zone,
+.wood-cap {
+    background:
+        repeating-linear-gradient(90deg, rgba(0,0,0,0.10) 0 2px, rgba(0,0,0,0) 2px 7px),
+        linear-gradient(180deg, #5b3418 0%, var(--wood-bg) 55%, #3a1e0b 100%);
+    border: 2px solid var(--wood-border);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.12);
+}
+
+.wheel-zone {
+    flex: 0 0 150px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 26px;
+    border-right: none;
+    border-radius: 3px 0 0 3px;
+}
+
+.wood-cap {
+    flex: 1 1 auto;
+    min-width: 8px;
+    border-left: none;
+    border-radius: 0 3px 3px 0;
+}
+
+.wheel-unit {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+}
+
+.wheel-slot {
+    padding: 3px;
+    background: #050505;
+    border-radius: 6px;
+    box-shadow: inset 0 2px 5px #000, 0 1px 0 rgba(255,255,255,0.15);
+}
+
+.wheel-canvas {
+    display: block;
+    width: 30px;
+    height: 82px;
+    border-radius: 4px;
+    cursor: ns-resize;
+    touch-action: none;
+    outline: none;
+}
+
+.wheel-canvas:focus-visible {
+    box-shadow: 0 0 0 2px var(--accent-gold);
+}
+
+.wheel-label {
+    font-size: 8px;
+    font-weight: bold;
+    letter-spacing: 1px;
+    color: #e0c391;
+}
+
 .virtual-keyboard {
     position: relative;
-    height: 110px;
+    height: 114px;
+    flex: 0 0 900px; /* 14 white keys of about 64 px */
     display: flex;
     background: #000;
     border: 2px solid #222;

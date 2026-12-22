@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.6
+ * Version 1.7
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -40,6 +40,9 @@ document.addEventListener('DOMContentLoaded', () => {
         completed: new Set(), hintPatches: new Set(), placed: false, raf: 0,
         el: null, body: null, btn: null, tip: null, tipFor: null
     };
+
+    // On-screen wheels beside the keyboard (created by initWheels, null until then)
+    const wheels = { pitch: null, mod: null };
 
     const state = {
         audioCtx: null,
@@ -1083,6 +1086,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             content.appendChild(this.createKnobElement('MOD WHEEL', 0, 1, 0, 0.01, (val) => {
                 this.modSource.offset.setTargetAtTime(val, state.audioCtx.currentTime, 0.01);
+                if (wheels.mod) wheels.mod.set(val); // keeps the on-screen wheel in step with the knob, MIDI and patches
             }));
 
             const jacksRow = document.createElement('div');
@@ -1104,6 +1108,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Pitch bend in semitones (from the MIDI pitch wheel), added to the pitch CV
         setBend(semitones) {
             this.bend = semitones;
+            if (wheels.pitch) wheels.pitch.set(semitones / 2); // the on-screen wheel covers -1..1 = -2..+2 semitones
             this.cvPitchSource.offset.setTargetAtTime((this.noteIndex + semitones) / 12.0, state.audioCtx.currentTime, 0.01);
             const arp = state.modules['arp1'];
             if (arp) arp.applyPitch();
@@ -1792,6 +1797,165 @@ document.addEventListener('DOMContentLoaded', () => {
     // 7. KEYBOARD CONTROLLER (VIRTUAL & PHYSICAL)
     // ==========================================================================
 
+    // --- ON-SCREEN PITCH AND MODULATION WHEELS ---
+    // A wheel seen from above: a cylinder whose axis runs left to right, so the ridges are horizontal lines
+    // that are far apart in the middle and crowd together near the top and bottom edge.
+    // Dragging up/down turns it; the ridges scroll accordingly.
+    function createWheel(canvas, opts) {
+        const { min, max, rest, pxFull, spring, onInput } = opts;
+        const TRAVEL = 2.0;                  // total rotation over the full range, in radians (~115 degrees)
+        const RIDGE_STEP = (Math.PI * 2) / 40; // one ridge every 9 degrees of the cylinder
+        const cssW = canvas.clientWidth || 30, cssH = canvas.clientHeight || 82;
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = Math.round(cssW * dpr);
+        canvas.height = Math.round(cssH * dpr);
+        const g = canvas.getContext('2d');
+        if (!g) return { set() {} }; // no 2D canvas available: the knob in the KEYBOARD module still works
+        g.scale(dpr, dpr);
+
+        let value = rest;
+        let springFrame = 0;
+
+        function draw() {
+            const phase = ((value - (min + max) / 2) / (max - min)) * TRAVEL;
+            const R = cssH / 2;
+            g.clearRect(0, 0, cssW, cssH);
+
+            // Body: lit in the middle, dark towards the edges where the surface turns away
+            const body = g.createLinearGradient(0, 0, 0, cssH);
+            body.addColorStop(0, '#050505');
+            body.addColorStop(0.5, '#4a4a4a');
+            body.addColorStop(1, '#050505');
+            g.fillStyle = body;
+            g.fillRect(0, 0, cssW, cssH);
+
+            // Ridges: angle theta on the cylinder -> height y = R * sin(theta) (only the near half is visible)
+            for (let k = 0; k < 40; k++) {
+                let theta = k * RIDGE_STEP + phase;
+                theta = ((theta + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; // -PI..PI
+                const c = Math.cos(theta);
+                if (c <= 0.04) continue;
+                const y = R - (R - 1) * Math.sin(theta);
+                g.fillStyle = `rgba(0,0,0,${(0.35 + 0.6 * c).toFixed(2)})`;
+                g.fillRect(0, y - 0.5, cssW, 1.2);
+                g.fillStyle = `rgba(255,255,255,${(0.28 * c * c).toFixed(2)})`;
+                g.fillRect(0, y + 0.7, cssW, 0.8);
+            }
+
+            // Side shading
+            const side = g.createLinearGradient(0, 0, cssW, 0);
+            side.addColorStop(0, 'rgba(0,0,0,0.55)');
+            side.addColorStop(0.18, 'rgba(0,0,0,0)');
+            side.addColorStop(0.82, 'rgba(0,0,0,0)');
+            side.addColorStop(1, 'rgba(0,0,0,0.55)');
+            g.fillStyle = side;
+            g.fillRect(0, 0, cssW, cssH);
+        }
+
+        // Redraws only (no onInput): used when the value comes from somewhere else (knob, MIDI, patch)
+        function set(v) {
+            value = Math.max(min, Math.min(max, v));
+            draw();
+        }
+
+        function input(v) {
+            v = Math.max(min, Math.min(max, v));
+            set(v);
+            onInput(v);
+        }
+
+        function springBack() {
+            cancelAnimationFrame(springFrame);
+            const from = value, t0 = performance.now(), dur = 140;
+            const step = (now) => {
+                const t = Math.min(1, (now - t0) / dur);
+                input(from + (rest - from) * (1 - Math.pow(1 - t, 3)));
+                if (t < 1) springFrame = requestAnimationFrame(step);
+            };
+            springFrame = requestAnimationFrame(step);
+        }
+
+        let dragging = false, startY = 0, startV = 0;
+        canvas.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            cancelAnimationFrame(springFrame);
+            dragging = true; startY = e.clientY; startV = value;
+            canvas.setPointerCapture(e.pointerId);
+        });
+        canvas.addEventListener('pointermove', (e) => {
+            if (!dragging) return;
+            input(startV + ((startY - e.clientY) / pxFull) * (max - min)); // drag up = increase
+        });
+        const release = () => {
+            if (!dragging) return;
+            dragging = false;
+            if (spring) springBack();
+        };
+        canvas.addEventListener('pointerup', release);
+        canvas.addEventListener('pointercancel', release);
+
+        if (!spring) {
+            canvas.addEventListener('dblclick', () => input(rest));
+            canvas.tabIndex = 0;
+            canvas.setAttribute('role', 'slider');
+            canvas.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                if (e.deltaY === 0) return;
+                input(value + (e.deltaY < 0 ? 1 : -1) * (max - min) * (e.shiftKey ? 0.006 : 0.03));
+                scheduleAutosave();
+            }, { passive: false });
+            canvas.addEventListener('keydown', (e) => {
+                const f = e.shiftKey ? 0.004 : 0.02;
+                let v = null;
+                if (e.key === 'ArrowUp' || e.key === 'ArrowRight') v = value + (max - min) * f;
+                else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') v = value - (max - min) * f;
+                else if (e.key === 'Home') v = min;
+                else if (e.key === 'End') v = max;
+                if (v === null) return;
+                e.preventDefault();
+                input(v);
+                scheduleAutosave();
+            });
+        }
+
+        draw();
+        return { set };
+    }
+
+    function initWheels() {
+        const pitchCanvas = document.getElementById('wheel-pitch');
+        const modCanvas = document.getElementById('wheel-mod');
+        if (!pitchCanvas || !modCanvas) return;
+
+        // PITCH: -1..1 = -2..+2 semitones (the same range as the MIDI pitch wheel); springs back to the centre
+        wheels.pitch = createWheel(pitchCanvas, {
+            min: -1, max: 1, rest: 0, pxFull: 90, spring: true,
+            onInput: (v) => {
+                const kbd = state.modules['kbd1'];
+                if (kbd) kbd.setBend(v * 2);
+            }
+        });
+
+        // MOD: 0..1, stays where it is left; it drives the MOD WHEEL knob of the KEYBOARD module
+        wheels.mod = createWheel(modCanvas, {
+            min: 0, max: 1, rest: 0, pxFull: 90, spring: false,
+            onInput: (v) => {
+                const kbd = state.modules['kbd1'];
+                if (kbd) kbd.setControl('MOD WHEEL', Math.round(v * 100) / 100);
+            }
+        });
+        modCanvas.setAttribute('aria-label', 'Modulation wheel');
+        modCanvas.setAttribute('aria-valuemin', '0');
+        modCanvas.setAttribute('aria-valuemax', '1');
+
+        // Shows the current state of the module (autosave restore, presets, MIDI)
+        const kbd = state.modules['kbd1'];
+        if (kbd) {
+            wheels.mod.set(kbd.controls['MOD WHEEL'] ? kbd.controls['MOD WHEEL'].get() : 0);
+            wheels.pitch.set(kbd.bend / 2);
+        }
+    }
+
     function initKeyboard() {
         const kbContainer = document.getElementById('virtual-keyboard');
         kbContainer.innerHTML = '';
@@ -2474,7 +2638,7 @@ document.addEventListener('DOMContentLoaded', () => {
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
             steps: [
                 { title: 'MOD CV', focus: ['kbd1'], text:
-                    `<p>The <b>MOD WHEEL</b> knob of KEYBOARD (or the modulation wheel of a MIDI keyboard, CC 1) sets a CV from 0 to 1, available on the <b>MOD CV</b> jack. It is a CV you control by hand while playing.</p>` },
+                    `<p>The <b>MOD WHEEL</b> knob of KEYBOARD, the <b>MOD</b> wheel at the left of the keys (they are the same control) or the modulation wheel of a MIDI keyboard (CC 1) set a CV from 0 to 1, available on the <b>MOD CV</b> jack. It is a CV you control by hand while playing.</p>` },
                 { title: 'Wheel on the filter', focus: ['kbd1', 'vcf1'], need: [['kbd1', 'modOut', 'vcf1', 'cvCutoff']], text:
                     `<p>Connect <b>MOD CV</b> of KEYBOARD to <b>CUTOFF CV</b> of the VCF. Set the VCF <b>CUTOFF</b> low (for example 300) and move the wheel while holding a key: at 1 the cutoff is raised by two octaves.</p>` },
                 { title: 'Wheel on vibrato', focus: ['kbd1', 'lfo1', 'vco1'],
@@ -3149,6 +3313,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Initialize audio modules
         buildSynthRack();
         initKeyboard();
+        initWheels();
 
         // Last session if there is one, otherwise the default preset (BASIC SYNTH)
         if (!restoreAutosave()) loadPreset('basic');

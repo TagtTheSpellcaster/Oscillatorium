@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.6**
+**Version 1.7**
 
 A virtual modular synthesizer that runs in the browser. It is written in plain JavaScript on top of the Web Audio API, with no dependencies and no build step. Modules are connected with patch cables, as on a hardware modular synth, and the sound is produced by the signal path you build.
 
@@ -192,7 +192,7 @@ Sends the pitch of the held key and the gate, plus the modulation wheel. Jacks: 
 |---|---|---|
 | MOD WHEEL | 0 to 1 | 0 |
 
-**MOD WHEEL** is a constant CV from 0 to 1 on the MOD CV jack. It is a knob on the panel and is also driven by the modulation wheel (CC 1) of a MIDI keyboard. Useful destinations: **CUTOFF CV** of the VCF (at 1 the cutoff rises by two octaves), **AMOUNT CV** of the LFO (vibrato whose depth you control), the CV input of ATT/OFFSET to scale it. A knob does not spring back like a physical wheel; use a double click to reset it to 0.
+**MOD WHEEL** is a constant CV from 0 to 1 on the MOD CV jack. It is a knob on the panel, mirrored by the MOD wheel next to the keyboard, and is also driven by the modulation wheel (CC 1) of a MIDI keyboard. Useful destinations: **CUTOFF CV** of the VCF (at 1 the cutoff rises by two octaves), **AMOUNT CV** of the LFO (vibrato whose depth you control), the CV input of ATT/OFFSET to scale it. Like a physical mod wheel it does not spring back; use a double click to reset it to 0.
 
  The gate can be connected to several inputs at once. With several keys held, the last pressed note sounds; releasing it returns to the previous held key without retriggering the envelope.
 
@@ -278,6 +278,15 @@ A S D F G H J K L ; '
 That is C, C♯, D, D♯, E, F, F♯, G, G♯, A, A♯, B, C, C♯, D, D♯, E, F (18 notes). The on-screen keyboard spans two octaves. The **− OCT / + OCT** buttons shift both by octaves.
 
 Keys are ignored while a text field or a drop-down menu has focus, and when Ctrl, Alt or Cmd is held.
+
+### Pitch and modulation wheels
+
+Two wheels sit in the wooden block to the left of the keys:
+
+- **PITCH** bends the pitch by up to ±2 semitones (the same range as a MIDI pitch wheel). Drag it up or down; it springs back to the centre when released.
+- **MOD** sets the modulation wheel, a CV from 0 to 1 available on the **MOD CV** jack of the KEYBOARD module (see the KEYBOARD section). It stays where you leave it. Besides dragging, the mouse wheel and the arrow keys (after Tab) move it, and a double click resets it to 0.
+
+The MOD wheel and the **MOD WHEEL** knob of the KEYBOARD module are the same control: moving one moves the other, and so does the modulation wheel of a MIDI keyboard. The PITCH wheel follows a MIDI pitch wheel too. Both wheels work through the arpeggiator.
 
 ## MIDI keyboard
 
