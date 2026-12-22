@@ -44,6 +44,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = {
         audioCtx: null,
         isStarted: false,
+        muted: false, // output muted with the MUTE button (not part of a saved patch)
         octaveOffset: 0, // Keyboard base octave (0 = C4)
         modules: {},
         patches: [], // List of active connections
@@ -640,8 +641,13 @@ document.addEventListener('DOMContentLoaded', () => {
             this.limiter.attack.value = 0.001;
             this.limiter.release.value = 0.1;
 
+            // Mute stage at the very end of the chain: the patch keeps running while the output is silent
+            this.muteGain = state.audioCtx.createGain();
+            this.muteGain.gain.value = 1;
+
             this.masterGain.connect(this.limiter);
-            this.limiter.connect(state.audioCtx.destination);
+            this.limiter.connect(this.muteGain);
+            this.muteGain.connect(state.audioCtx.destination);
 
             // Level detector for the SIGNAL LED: a parallel tap after the volume, it does not alter the signal
             this.meter = state.audioCtx.createAnalyser();
@@ -672,6 +678,11 @@ document.addEventListener('DOMContentLoaded', () => {
             this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.masterGain);
 
             this.render();
+        }
+
+        // Short ramp instead of an instant cut, to avoid a click
+        setMuted(muted) {
+            this.muteGain.gain.setTargetAtTime(muted ? 0 : 1, state.audioCtx.currentTime, 0.02);
         }
 
         render() {
@@ -1794,6 +1805,25 @@ document.addEventListener('DOMContentLoaded', () => {
         setupInteractionListeners();
     }
 
+    // Output mute: the MUTE button in the top bar, the one in the tutorial panel and the ones
+    // inside lesson texts (data-act="mute") all show and toggle the same state.
+    function updateMuteButtons() {
+        document.querySelectorAll('#btn-mute, [data-act="mute"]').forEach(b => {
+            b.textContent = state.muted ? 'UNMUTE' : 'MUTE';
+            b.classList.toggle('is-muted', state.muted);
+            b.disabled = !state.isStarted;
+            b.setAttribute('aria-pressed', String(state.muted));
+        });
+    }
+
+    function setMuted(muted) {
+        state.muted = !!muted;
+        const out = state.modules['out1'];
+        if (out) out.setMuted(state.muted);
+        updateMuteButtons();
+        tutorialRefresh(); // the "output is muted" warning depends on this state
+    }
+
     // ==========================================================================
     // 8b. INTEGRATED TUTORIAL
     // ==========================================================================
@@ -1841,8 +1871,10 @@ document.addEventListener('DOMContentLoaded', () => {
             base: [],
             steps: [
                 { title: 'VCO → OUTPUT', focus: ['vco1', 'out1'], need: [C_VCO_OUT], text:
-                    `<p>VCO 1 generates a waveform but is not connected to anything. Connect the <b>AUDIO OUT</b> of VCO 1 to the <b>AUDIO IN</b> of OUTPUT (red cable).</p>`,
-                  done: `<p>The sound is continuous: the VCO always oscillates and nothing interrupts it. This is expected; it is solved in lesson 4.</p>` },
+                    `<p>VCO 1 generates a waveform but is not connected to anything. Connect the <b>AUDIO OUT</b> of VCO 1 to the <b>AUDIO IN</b> of OUTPUT (red cable).</p>
+                     <p>Note: once connected, the sound is continuous until lesson 4. You can silence it at any time with the <b>MUTE</b> button (top bar and tutorial header).</p>`,
+                  done: `<p>The sound is continuous: the VCO always oscillates and nothing interrupts it. This is expected; it is solved in lesson 4.</p>
+                         <p>Meanwhile, to silence it: <button class="btn btn-small" data-act="mute">MUTE</button> The patch keeps running; press the button again to hear it.</p>` },
                 { title: 'Timbre and level', focus: ['vco1', 'out1'], text:
                     `<p>Change <b>WAVEFORM</b> (SAW, SQUARE, TRI, SINE) and <b>OCTAVE</b> on VCO 1. <b>VOLUME</b> on OUTPUT sets the level; the <b>SIGNAL</b> LED lights up when a signal is present.</p>` }
             ]
@@ -1856,7 +1888,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `<p>The VCO plays at a fixed pitch until it receives a pitch CV. Connect the <b>PITCH CV</b> of KEYBOARD to the <b>PITCH CV</b> of VCO 1 (yellow cable).</p>` },
                 { title: 'Try some notes', play: true, text:
                     `<p>Press the virtual keys or the computer keys (A W S E D F …). The pitch follows the keyboard.</p>
-                     <p>The sound does not stop when you release the key, though: that needs a gate and an envelope (lesson 4).</p>` },
+                     <p>The sound does not stop when you release the key, though: that needs a gate and an envelope (lesson 4). Until then, <b>MUTE</b> silences it between notes.</p>` },
                 { title: '1 V/octave scale', focus: ['vco1'], text:
                     `<p>Pitch uses the 1 V/octave scale: one unit of CV is one octave, so each semitone is 1/12. <b>DETUNE</b> shifts the tuning by up to ±50 cents; <b>OCTAVE</b> by whole octaves.</p>` }
             ]
@@ -1868,7 +1900,8 @@ document.addEventListener('DOMContentLoaded', () => {
             steps: [
                 { title: 'VCO → VCF → OUTPUT', focus: ['vcf1'], need: [C_VCO_VCF, C_VCF_OUT], forbid: [C_VCO_OUT], text:
                     `<p>Insert the filter between the VCO and OUTPUT: <b>VCO → VCF → OUTPUT</b>.</p>
-                     <p>The direct VCO → OUTPUT cable must be <b>removed</b> (double-click the cable, shown dashed). If it stays, the unfiltered signal keeps flowing in parallel and the filter is barely audible.</p>` },
+                     <p>The direct VCO → OUTPUT cable must be <b>removed</b> (double-click the cable, shown dashed). If it stays, the unfiltered signal keeps flowing in parallel and the filter is barely audible.</p>
+                     <p>The sound is still continuous (fixed in lesson 4): <b>MUTE</b> silences it whenever you want.</p>` },
                 { title: 'Cutoff and resonance', focus: ['vcf1'], text:
                     `<p><b>CUTOFF</b>: with TYPE = LOWPASS, frequencies above this value are attenuated; lower it and the sound gets darker. <b>RESONANCE</b> emphasises the region around the cutoff. <b>TYPE</b> also offers HIGHPASS and BANDPASS.</p>` }
             ]
@@ -1969,7 +2002,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `<ol>
                        <li>From the VCO (or NOISE) there must be an unbroken chain of <b class="t-audio">red</b> cables up to the <b>AUDIO IN of OUTPUT</b>.</li>
                        <li>If the <b>SIGNAL</b> LED on OUTPUT is lit, the signal is arriving; if it is off, the problem is upstream.</li>
-                       <li>Check OUTPUT <b>VOLUME</b> and that the synth has been started (START SYNTH).</li>
+                       <li>Check OUTPUT <b>VOLUME</b>, that the synth has been started (START SYNTH) and that the <b>MUTE</b> button is not active (it then reads UNMUTE).</li>
                      </ol>` },
                 { title: 'VCA and envelope', text:
                     `<ol start="4">
@@ -2058,6 +2091,7 @@ document.addEventListener('DOMContentLoaded', () => {
         else if (TUT.intro) html = tutorialIntroHtml();
         else html = tutorialStepHtml();
         TUT.body.innerHTML = html;
+        updateMuteButtons();
         tutorialApplyHints();
     }
 
@@ -2091,12 +2125,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (step.need) reqs += step.need.map(c => `<li class="${tutorialHasPatch(c) ? 'ok' : 'todo'}">${tutorialHasPatch(c) ? '✓' : '○'} ${tutorialCableName(c)}</li>`).join('');
         if (step.forbid) reqs += step.forbid.map(c => `<li class="${tutorialHasPatch(c) ? 'todo' : 'ok'}">${tutorialHasPatch(c) ? '○ remove:' : '✓ removed:'} ${tutorialCableName(c)}</li>`).join('');
         if (step.play) reqs += `<li class="${TUT.noteSeen ? 'ok' : 'todo'}">${TUT.noteSeen ? '✓' : '○'} play a note</li>`;
+        const mutedNote = step.play && state.muted ?
+            '<p class="t-warn">The output is muted: press <button class="btn btn-small" data-act="mute">UNMUTE</button> to hear the notes.</p>' : '';
         const status = done && (step.need || step.forbid || step.play) ? `<div class="t-done">✓ Step completed</div>${step.done || ''}` : '';
         const canSolve = (step.need || step.forbid) && !done;
         return `<div class="t-crumb"><a data-act="menu">← Lessons</a><span>${TUT.lesson}. ${l.title} · ${TUT.step + 1}/${l.steps.length}</span></div>
                 <h3>${step.title}</h3>
                 <div class="t-text">${step.text}</div>
                 ${reqs ? `<ul class="t-reqs">${reqs}</ul>` : ''}
+                ${mutedNote}
                 ${status}
                 <div class="t-nav">
                     <button class="btn btn-small" data-act="prev"${TUT.step === 0 ? ' disabled' : ''}>Back</button>
@@ -2146,6 +2183,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const act = btn.dataset.act;
         const l = TUT.lesson === null ? null : TUTORIAL_LESSONS[TUT.lesson];
         if (act === 'close') return tutorialToggle(false);
+        if (act === 'mute') { setMuted(!state.muted); btn.blur(); return; }
         if (act === 'min') {
             TUT.el.classList.toggle('minimized');
             return;
@@ -2200,6 +2238,7 @@ document.addEventListener('DOMContentLoaded', () => {
         panel.className = 'tutorial-panel';
         panel.hidden = true;
         panel.innerHTML = `<div class="tutorial-header"><span class="tutorial-title">TUTORIAL</span>
+            <button class="t-mute" data-act="mute" title="Silence or restore the output" disabled>MUTE</button>
             <button class="t-icon" data-act="min" title="Minimise">–</button>
             <button class="t-icon" data-act="close" title="Close">×</button></div>
             <div class="tutorial-body"></div>`;
@@ -2571,6 +2610,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btnReset.disabled = false;
         presetSelect.disabled = false;
         ['btn-save', 'btn-load', 'btn-midi'].forEach(id => { document.getElementById(id).disabled = false; });
+        updateMuteButtons();
         if (MIDI.autoEnable) enableMidi();
         tutorialRefresh();
     });
@@ -2580,6 +2620,11 @@ document.addEventListener('DOMContentLoaded', () => {
         clearAllPatches();
         loadPreset('basic');
         presetSelect.value = 'basic';
+    });
+
+    document.getElementById('btn-mute').addEventListener('click', (e) => {
+        if (state.isStarted) setMuted(!state.muted);
+        e.currentTarget.blur();
     });
 
     document.getElementById('btn-save').addEventListener('click', () => {

@@ -42,7 +42,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 
 1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
 2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
-3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If you hear nothing, lesson 9 lists what to check.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 9 lists what to check.
 4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
 
 ## User interface
@@ -53,6 +53,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 | **TUTORIAL** | Opens or closes the tutorial panel. |
 | **PRESET** | Loads a ready-made patch. Cables are replaced and every knob returns to its initial value. |
 | **RESET PATCH** | Removes all cables and loads BASIC SYNTH. |
+| **MUTE** | Silences the output without touching the patch (button reads UNMUTE while active). Also available in the tutorial panel. Not saved with patches and reset on reload. |
 | **SAVE / LOAD** | Saves the current patch to a JSON file, or loads one. See [Saving and loading patches](#saving-and-loading-patches). |
 | **ENABLE MIDI** | Asks the browser for access to MIDI inputs. See [MIDI keyboard](#midi-keyboard). |
 | **− OCT / + OCT** | Shifts the keyboard (and incoming MIDI notes) by whole octaves (octave 2 to 6, default 4). |
