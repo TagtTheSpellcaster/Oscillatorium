@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.5**
+**Version 1.6**
 
 A virtual modular synthesizer that runs in the browser. It is written in plain JavaScript on top of the Web Audio API, with no dependencies and no build step. Modules are connected with patch cables, as on a hardware modular synth, and the sound is produced by the signal path you build.
 
@@ -65,7 +65,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 - Double-click a cable to delete it. A cable is highlighted when the pointer is over it.
 - **Colours:** red = audio, yellow = CV, green = gate.
 
-**Knobs:** drag vertically to change a value. Double-click a knob to reset it to its initial value. CUTOFF and TIME (MS) use a logarithmic scale.
+**Knobs:** drag vertically to change a value (hold **Shift** for fine steps). The mouse wheel over a knob changes it too (wheel up = increase, Shift for fine steps). With the keyboard, **Tab** moves between knobs; **↑/→** and **↓/←** change the value, **Shift** makes the step finer, **Page Up/Down** make it larger, **Home/End** go to the minimum or maximum. Double-click a knob to reset it to its initial value. CUTOFF and TIME (MS) use a logarithmic scale.
 
 **Modules:** drag by the title bar to move a module to another slot (or swap it with the one already there). The body of a module is not draggable, so a missed knob does not move the panel.
 

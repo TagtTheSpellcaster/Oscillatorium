@@ -342,9 +342,15 @@ body {
    ========================================================================== */
 .knob-container {
     position: relative;
-    width: 24px;
-    height: 24px;
+    width: 32px;
+    height: 32px;
     cursor: ns-resize;
+    border-radius: 50%;
+    outline: none;
+}
+
+.knob-container:focus-visible {
+    box-shadow: 0 0 0 2px var(--accent-gold);
 }
 
 .knob-body {
@@ -365,7 +371,7 @@ body {
     left: 50%;
     transform: translateX(-50%);
     width: 2px;
-    height: 6px;
+    height: 8px;
     background: #fff;
     border-radius: 2px;
     box-shadow: 0 0 2px rgba(0,0,0,0.8);

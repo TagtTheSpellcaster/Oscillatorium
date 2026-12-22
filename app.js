@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.5
+ * Version 1.6
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -252,8 +252,53 @@ document.addEventListener('DOMContentLoaded', () => {
             const setValue = (v) => {
                 currentValue = Math.max(min, Math.min(max, v));
                 updateKnobUI(currentValue);
+                knobContainer.setAttribute('aria-valuenow', String(currentValue));
                 onChange(currentValue);
             };
+
+            // Mouse wheel and keyboard: one notch / key press moves the knob by `frac` of its travel
+            // (a fifth of that with Shift). Knobs with integer steps move by at least one step.
+            const nudge = (dir, frac, fine) => {
+                const f = fine ? frac / 5 : frac;
+                let v;
+                if (step >= 1) {
+                    const inc = Math.max(step, Math.round((max - min) * f / step) * step);
+                    v = currentValue + dir * inc;
+                } else {
+                    v = fromNorm(Math.max(0, Math.min(1, toNorm(currentValue) + dir * f)));
+                }
+                if (step >= 1) v = Math.round(v / step) * step;
+                setValue(v);
+                if (typeof scheduleAutosave === 'function') scheduleAutosave();
+            };
+
+            knobContainer.tabIndex = 0;
+            knobContainer.setAttribute('role', 'slider');
+            knobContainer.setAttribute('aria-label', label);
+            knobContainer.setAttribute('aria-valuemin', String(min));
+            knobContainer.setAttribute('aria-valuemax', String(max));
+            knobContainer.setAttribute('aria-valuenow', String(currentValue));
+
+            // Wheel up = increase. preventDefault stops the page from scrolling while the pointer is over a knob.
+            knobContainer.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                if (e.deltaY === 0) return;
+                nudge(e.deltaY < 0 ? 1 : -1, 0.03, e.shiftKey);
+            }, { passive: false });
+
+            knobContainer.addEventListener('keydown', (e) => {
+                let handled = true;
+                switch (e.key) {
+                    case 'ArrowUp': case 'ArrowRight': nudge(1, 0.02, e.shiftKey); break;
+                    case 'ArrowDown': case 'ArrowLeft': nudge(-1, 0.02, e.shiftKey); break;
+                    case 'PageUp': nudge(1, 0.1, false); break;
+                    case 'PageDown': nudge(-1, 0.1, false); break;
+                    case 'Home': setValue(min); if (typeof scheduleAutosave === 'function') scheduleAutosave(); break;
+                    case 'End': setValue(max); if (typeof scheduleAutosave === 'function') scheduleAutosave(); break;
+                    default: handled = false;
+                }
+                if (handled) e.preventDefault();
+            });
             this.controls[label] = { kind: 'knob', get: () => currentValue, set: setValue, reset: () => setValue(value) };
 
             // Reset on double click
