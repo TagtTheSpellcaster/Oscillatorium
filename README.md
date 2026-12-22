@@ -22,14 +22,14 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 
 ## Features
 
-- 13 modules: 2 VCOs, noise generator, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller, arpeggiator and output.
+- 14 modules: 2 VCOs, noise generator, 4-channel mixer, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller (with modulation wheel), arpeggiator and output.
 - Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
 - Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
 - Modules can be rearranged in a 7 × 2 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules.
 - Eight presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
-- Integrated interactive tutorial with eleven lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
+- Integrated interactive tutorial with twelve lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
 
 ## Running it
@@ -42,7 +42,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 
 1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
 2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
-3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 10 lists what to check.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 11 lists what to check.
 4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
 
 ## User interface
@@ -161,7 +161,7 @@ Jacks: **GATE IN**, **ENV OUT** (CV, 0 to 1).
 | RATE (HZ) | 0.1 to 20 Hz | 2 |
 | AMOUNT | 0 to 5 | 1 |
 
-Jack: **LFO OUT** (CV).
+Jacks: **AMOUNT CV** (in), **LFO OUT** (CV). The CV on AMOUNT CV is added to the AMOUNT knob: with AMOUNT at 0 the depth of the LFO follows the incoming CV (for example the modulation wheel, which gives vibrato under hand control).
 
 ### ATT/OFFSET (attenuator and offset)
 
@@ -186,7 +186,25 @@ Repeats pass through a 4 kHz low-pass filter, so each repeat is darker than the 
 
 ### KEYBOARD
 
-Sends the pitch of the held key and the gate. Jacks: **PITCH CV** (out), **GATE OUT**. The gate can be connected to several inputs at once. With several keys held, the last pressed note sounds; releasing it returns to the previous held key without retriggering the envelope.
+Sends the pitch of the held key and the gate, plus the modulation wheel. Jacks: **PITCH CV** (out), **MOD CV** (out), **GATE OUT**.
+
+| Control | Range | Default |
+|---|---|---|
+| MOD WHEEL | 0 to 1 | 0 |
+
+**MOD WHEEL** is a constant CV from 0 to 1 on the MOD CV jack. It is a knob on the panel and is also driven by the modulation wheel (CC 1) of a MIDI keyboard. Useful destinations: **CUTOFF CV** of the VCF (at 1 the cutoff rises by two octaves), **AMOUNT CV** of the LFO (vibrato whose depth you control), the CV input of ATT/OFFSET to scale it. A knob does not spring back like a physical wheel; use a double click to reset it to 0.
+
+ The gate can be connected to several inputs at once. With several keys held, the last pressed note sounds; releasing it returns to the previous held key without retriggering the envelope.
+
+### MIXER
+
+Four audio inputs, each with its own level, summed into one output.
+
+| Control | Range | Default |
+|---|---|---|
+| LEVEL 1 to LEVEL 4 | 0 to 1 | 0.7 |
+
+Jacks: **IN 1** to **IN 4**, **AUDIO OUT**. The sum is not normalised: with several inputs at full level the signal can exceed 1 and is only limited by the compressor in OUTPUT, which may distort it. Lower the levels if that happens.
 
 ### ARPEGGIATOR
 
@@ -223,7 +241,7 @@ Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds abou
 | INIT PATCH | No cables, all controls at their initial values. |
 | LFO FILTER MOD | BASIC SYNTH with the LFO on the filter cutoff (wah). |
 | VIBRATO | BASIC SYNTH with the LFO on the VCO pitch (RATE 5.5 Hz). |
-| DUAL VCO | Two oscillators, VCO 2 detuned by 8 cents, summed at the filter input. |
+| DUAL VCO | Two oscillators, VCO 2 detuned by 8 cents, balanced in the MIXER and sent to the filter. |
 | FILTER ENVELOPE | ADSR 2 → ATT/OFFSET → VCF cutoff: the filter opens and closes on each note. |
 | NOISE + DELAY | Noise through a band-pass filter, short envelope, then delay: a percussive sound with echo. |
 | ARPEGGIO | ARPEGGIATOR (UP/DOWN, 1/16, 2 octaves, HOLD ON) driving VCO 1 and ADSR 1, with a short envelope and delay. |
@@ -269,9 +287,10 @@ Press **ENABLE MIDI** (available after START SYNTH) and allow MIDI access in the
 |---|---|
 | Note on / note off | Plays the note. Note 60 (middle C) is the virtual keyboard's C4. The **− OCT / + OCT** buttons transpose incoming notes too. |
 | Pitch bend | ±2 semitones, added to the PITCH CV of KEYBOARD. |
+| Modulation wheel (CC 1) | Sets the MOD WHEEL knob of KEYBOARD (0 to 1). |
 | All Notes Off, All Sound Off | Releases the held notes. |
 
-Everything else is ignored, including **velocity**, the mod wheel, the sustain pedal and system messages. The synth is monophonic like the rest of the keyboard: the last note played sounds, and releasing it returns to the previous held key.
+Everything else is ignored, including **velocity**, the sustain pedal and system messages. The synth is monophonic like the rest of the keyboard: the last note played sounds, and releasing it returns to the previous held key.
 
 - **Device:** *All inputs* or one input. **Channel:** *Omni* or 1 to 16.
 - If the selected device is unplugged, held notes are released and the menu returns to *All inputs*.

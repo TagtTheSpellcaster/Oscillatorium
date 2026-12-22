@@ -582,6 +582,8 @@ document.addEventListener('DOMContentLoaded', () => {
             this.osc.connect(this.amountGain);
 
             this.registerJack('out', 'LFO OUT', CONFIG.jackTypes.CV_OUT, this.amountGain);
+            // CV added to the AMOUNT: with AMOUNT at 0 the LFO depth follows the incoming CV (e.g. the mod wheel)
+            this.registerJack('cvAmount', 'AMOUNT CV', CONFIG.jackTypes.CV_IN, this.amountGain.gain);
 
             this.render();
         }
@@ -619,6 +621,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
+            jacksRow.appendChild(this.createJackElement('cvAmount'));
             jacksRow.appendChild(this.createJackElement('out'));
             content.appendChild(jacksRow);
 
@@ -862,6 +865,53 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // --- 9b. MIXER MODULE ---
+    // Four audio inputs, each with its own level, summed into one output. The sum is not
+    // normalised: with several inputs at full level the signal can exceed 1 (the OUTPUT limiter
+    // catches it at the end of the chain).
+    class MixerModule extends BaseModule {
+        constructor(id, x, y) {
+            super(id, 'MIXER', x, y);
+
+            const ctx = state.audioCtx;
+            this.sum = ctx.createGain();
+            this.sum.gain.value = 1.0;
+            this.channelGains = [];
+            for (let i = 1; i <= 4; i++) {
+                const g = ctx.createGain();
+                g.gain.value = 0.7; // LEVEL default
+                g.connect(this.sum);
+                this.channelGains.push(g);
+                this.registerJack('in' + i, 'IN ' + i, CONFIG.jackTypes.AUDIO_IN, g);
+            }
+            this.registerJack('out', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.sum);
+
+            this.render();
+        }
+
+        render() {
+            const panel = this.renderBase();
+            const content = document.createElement('div');
+            content.className = 'module-content';
+
+            const knobGrid = document.createElement('div');
+            knobGrid.className = 'knob-grid';
+            content.appendChild(knobGrid);
+            this.channelGains.forEach((g, i) => {
+                knobGrid.appendChild(this.createKnobElement('LEVEL ' + (i + 1), 0, 1, 0.7, 0.01, (val) => {
+                    g.gain.setValueAtTime(val, state.audioCtx.currentTime);
+                }));
+            });
+
+            const jacksRow = document.createElement('div');
+            jacksRow.className = 'jacks-row';
+            ['in1', 'in2', 'in3', 'in4', 'out'].forEach(j => jacksRow.appendChild(this.createJackElement(j)));
+            content.appendChild(jacksRow);
+
+            panel.appendChild(content);
+        }
+    }
+
     // --- 10. DELAY MODULE ---
     class DelayModule extends BaseModule {
         constructor(id, x, y) {
@@ -946,10 +996,16 @@ document.addEventListener('DOMContentLoaded', () => {
             this.bend = 0;
             this.cvPitchSource.start();
 
+            // Modulation wheel: a constant CV between 0 and 1 (knob on the panel, MIDI CC 1)
+            this.modSource = state.audioCtx.createConstantSource();
+            this.modSource.offset.value = 0;
+            this.modSource.start();
+
             // Virtual gate output trigger: several targets possible (one gate cable for each connected ADSR)
             this.gateTargets = new Set();
 
             this.registerJack('pitchOut', 'PITCH CV', CONFIG.jackTypes.CV_OUT, this.cvPitchSource);
+            this.registerJack('modOut', 'MOD CV', CONFIG.jackTypes.CV_OUT, this.modSource);
             this.registerJack('gateOut', 'GATE OUT', CONFIG.jackTypes.GATE_OUT, {
                 connectGate: (target) => {
                     this.gateTargets.add(target);
@@ -980,9 +1036,14 @@ document.addEventListener('DOMContentLoaded', () => {
             infoText.innerText = 'CONTROLS PITCH AND GATE VIA THE KEYBOARD BELOW.';
             content.appendChild(infoText);
 
+            content.appendChild(this.createKnobElement('MOD WHEEL', 0, 1, 0, 0.01, (val) => {
+                this.modSource.offset.setTargetAtTime(val, state.audioCtx.currentTime, 0.01);
+            }));
+
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
             jacksRow.appendChild(this.createJackElement('pitchOut'));
+            jacksRow.appendChild(this.createJackElement('modOut'));
             jacksRow.appendChild(this.createJackElement('gateOut'));
             content.appendChild(jacksRow);
 
@@ -1874,8 +1935,9 @@ document.addEventListener('DOMContentLoaded', () => {
             connectPatch('kbd1', 'pitchOut', 'vco2', 'cvPitch');
             connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
             state.modules['vco2'].setControl('DETUNE', 8);
-            connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
-            connectPatch('vco2', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('vco1', 'audioOut', 'mix1', 'in1');
+            connectPatch('vco2', 'audioOut', 'mix1', 'in2');
+            connectPatch('mix1', 'out', 'vcf1', 'audioIn');
             connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
             connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
             connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
@@ -1943,7 +2005,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // INIT = no cables connected
     }
 
-    // Rack slot grid: 7 columns x 2 rows (14 slots, 13 modules)
+    // Rack slot grid: 7 columns x 2 rows (14 slots, 14 modules)
     const SLOTS = { cols: 7, rows: 2, x0: 15, pitchX: 170, y0: 15, pitchY: 290 };
 
     function slotPosition(i) {
@@ -1991,7 +2053,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Two rows: the first follows the audio signal path, the second collects control and modulation
         const layout = ['vco1', 'vco2', 'noise1', 'vcf1', 'vca1', 'dly1', 'out1',
-                        'kbd1', 'arp1', 'adsr1', 'adsr2', 'lfo1', 'att1', null];
+                        'kbd1', 'arp1', 'adsr1', 'adsr2', 'lfo1', 'att1', 'mix1'];
         state.slots = layout.slice();
         const at = (id) => slotPosition(layout.indexOf(id));
         const mk = (Cls, id, ...extra) => {
@@ -2011,6 +2073,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mk(LFOModule, 'lfo1');
         mk(AttenuatorModule, 'att1');
         mk(ArpeggiatorModule, 'arp1');
+        mk(MixerModule, 'mix1');
 
         Object.values(state.modules).forEach(m => {
             m.mergeJackRows();
@@ -2125,6 +2188,10 @@ document.addEventListener('DOMContentLoaded', () => {
           text: 'The set of cables (and knob settings) that defines a sound. "To patch" means to connect modules with cables.' },
         { id: 'attoffset', cs: true, match: ['ATT/OFFSET'], title: 'ATT/OFFSET – Attenuator and offset',
           text: 'Scales a control voltage (makes it weaker, or inverts it with a negative level) and can add a fixed value to it.' },
+        { id: 'modwheel', match: ['mod(?:ulation)? wheel'], title: 'Modulation wheel',
+          text: 'A wheel or knob that the player moves while playing. Here it produces a CV from 0 to 1 (MOD CV) that can be sent to any CV input, for example to open the filter or to add vibrato.' },
+        { id: 'mixer', match: ['mixer'], title: 'Mixer',
+          text: 'Combines several audio signals into one, with a separate level for each.' },
         { id: 'delay', match: ['delay'], title: 'Delay',
           text: 'An effect that repeats the sound after a set time, like an echo.' },
         { id: 'feedback', match: ['feedback'], title: 'Feedback',
@@ -2313,12 +2380,17 @@ document.addEventListener('DOMContentLoaded', () => {
         },
         {
             title: 'Two oscillators and delay',
-            summary: 'Summing sources, adding an effect.',
+            summary: 'Mixing sources, adding an effect.',
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
             steps: [
-                { title: 'VCO 2', focus: ['vco2'], need: [['kbd1', 'pitchOut', 'vco2', 'cvPitch'], ['vco2', 'audioOut', 'vcf1', 'audioIn']], text:
-                    `<p>Connect the <b>PITCH CV</b> of KEYBOARD to the <b>PITCH CV</b> of VCO 2, and the <b>AUDIO OUT</b> of VCO 2 to the <b>AUDIO IN</b> of the VCF. Several cables on the same input are <b>summed</b>.</p>
+                { title: 'VCO 2', focus: ['vco2'], need: [['kbd1', 'pitchOut', 'vco2', 'cvPitch']], text:
+                    `<p>Connect the <b>PITCH CV</b> of KEYBOARD to the <b>PITCH CV</b> of VCO 2, so that both oscillators play the same note.</p>
                      <p>With <b>DETUNE</b> on VCO 2 set to a few cents the sound thickens (DUAL VCO preset).</p>` },
+                { title: 'MIXER', focus: ['mix1', 'vco1', 'vco2'],
+                  need: [['vco1', 'audioOut', 'mix1', 'in1'], ['vco2', 'audioOut', 'mix1', 'in2'], ['mix1', 'out', 'vcf1', 'audioIn']],
+                  forbid: [C_VCO_VCF], text:
+                    `<p>Two sources must be combined before the filter. Connect <b>AUDIO OUT</b> of VCO 1 to <b>IN 1</b> of the MIXER, <b>AUDIO OUT</b> of VCO 2 to <b>IN 2</b>, and the MIXER <b>AUDIO OUT</b> to <b>AUDIO IN</b> of the VCF. Remove the direct VCO 1 → VCF cable.</p>
+                     <p>Each input has its own <b>LEVEL</b>. Lowering the level of one oscillator changes the balance; NOISE can be added on <b>IN 3</b>. The mixer does not normalise the sum: with several inputs at full level the signal is louder.</p>` },
                 { title: 'Delay', focus: ['dly1'], need: [['vca1', 'audioOut', 'dly1', 'audioIn'], ['dly1', 'audioOut', 'out1', 'audioIn']], forbid: [C_VCA_OUT], text:
                     `<p>An effect goes into the audio chain: <b>VCA → DELAY → OUTPUT</b>. Connect the two cables and remove the direct VCA → OUTPUT one.</p>
                      <p><b>TIME</b>: spacing between repeats; <b>FEEDBACK</b>: how many repeats; <b>MIX</b>: balance between the direct and the delayed sound.</p>` },
@@ -2352,6 +2424,21 @@ document.addEventListener('DOMContentLoaded', () => {
             ]
         },
         {
+            title: 'Modulation wheel',
+            summary: 'A hand-controlled CV: filter and vibrato.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'MOD CV', focus: ['kbd1'], text:
+                    `<p>The <b>MOD WHEEL</b> knob of KEYBOARD (or the modulation wheel of a MIDI keyboard, CC 1) sets a CV from 0 to 1, available on the <b>MOD CV</b> jack. It is a CV you control by hand while playing.</p>` },
+                { title: 'Wheel on the filter', focus: ['kbd1', 'vcf1'], need: [['kbd1', 'modOut', 'vcf1', 'cvCutoff']], text:
+                    `<p>Connect <b>MOD CV</b> of KEYBOARD to <b>CUTOFF CV</b> of the VCF. Set the VCF <b>CUTOFF</b> low (for example 300) and move the wheel while holding a key: at 1 the cutoff is raised by two octaves.</p>` },
+                { title: 'Wheel on vibrato', focus: ['kbd1', 'lfo1', 'vco1'],
+                  need: [['lfo1', 'out', 'vco1', 'cvMod'], ['kbd1', 'modOut', 'lfo1', 'cvAmount']], text:
+                    `<p>Connect <b>LFO OUT</b> to <b>MOD CV</b> of VCO 1 and <b>MOD CV</b> of KEYBOARD to <b>AMOUNT CV</b> of the LFO. Set the LFO <b>AMOUNT</b> knob to 0 and <b>RATE</b> to about 5.</p>
+                     <p>The wheel is now added to the LFO amount: with the wheel at 0 there is no vibrato, and it grows as you raise it. This is the usual way a synth gives vibrato under the player's control.</p>` }
+            ]
+        },
+        {
             title: 'Module guide',
             summary: 'Quick reference. Read-only.',
             reset: false,
@@ -2360,12 +2447,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     `<ul>
                        <li><b>VCO 1, VCO 2</b>: oscillators (SAW, SQUARE, TRI, SINE). Inputs: PITCH CV, MOD CV (vibrato).</li>
                        <li><b>NOISE</b>: white or pink noise.</li>
-                       <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys.</li>
+                       <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys, plus MOD CV from the MOD WHEEL.</li>
                      </ul>` },
                 { title: 'Control', text:
                     `<ul>
                        <li><b>ADSR 1, ADSR 2</b>: turn a gate into an envelope CV.</li>
-                       <li><b>LFO</b>: slow periodic CV.</li>
+                       <li><b>LFO</b>: slow periodic CV; AMOUNT CV adds a CV to its amount.</li>
                        <li><b>ARPEGGIATOR</b>: plays the held keys one after another; has its own PITCH CV and GATE OUT.</li>
                        <li><b>ATT/OFFSET</b>: two channels that scale, invert or shift a CV.</li>
                      </ul>` },
@@ -2373,6 +2460,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `<ul>
                        <li><b>VCF</b>: filter (LOWPASS, HIGHPASS, BANDPASS), with CUTOFF CV.</li>
                        <li><b>VCA</b>: volume = INITIAL GAIN + CV × CV AMOUNT, limited between 0 and 1.</li>
+                       <li><b>MIXER</b>: four audio inputs with their own LEVEL, summed into one output.</li>
                        <li><b>DELAY</b>: echo with TIME, FEEDBACK and MIX.</li>
                        <li><b>OUTPUT</b>: master VOLUME and SIGNAL LED.</li>
                      </ul>
@@ -2904,6 +2992,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const value = (d2 << 7) | d1; // 14 bit, 8192 = centre
             const kbd = state.modules['kbd1'];
             if (kbd) kbd.setBend(((value - 8192) / 8192) * 2);
+        } else if (type === 0xB0 && d1 === 1) {
+            const kbd = state.modules['kbd1'];
+            if (kbd) kbd.setControl('MOD WHEEL', d2 / 127); // modulation wheel (CC 1)
+            scheduleAutosave();
         } else if (type === 0xB0 && (d1 === 123 || d1 === 120)) {
             midiAllNotesOff(); // All Notes Off / All Sound Off
         }
