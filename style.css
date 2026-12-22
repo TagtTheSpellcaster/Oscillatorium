@@ -1035,3 +1035,15 @@ body {
     gap: 3px;
     width: 78px;
 }
+
+
+/* Link to the repository in the footer */
+.app-footer a {
+    color: inherit;
+    text-decoration: underline dotted;
+}
+
+.app-footer a:hover,
+.app-footer a:focus-visible {
+    color: var(--accent-gold);
+}

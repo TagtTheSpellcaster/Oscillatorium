@@ -3764,4 +3764,11 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('resize', () => {
         if (state.isStarted) renderCables();
     });
+
+    // Service worker (installable app, offline use): only over http(s), never from a file:// page
+    if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('sw.js').catch(() => { /* the app works without it */ });
+        });
+    }
 });

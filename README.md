@@ -2,6 +2,8 @@
 
 **Version 1.8**
 
+Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
+
 A virtual modular synthesizer that runs in the browser. It is written in plain JavaScript on top of the Web Audio API, with no dependencies and no build step. Modules are connected with patch cables, as on a hardware modular synth, and the sound is produced by the signal path you build.
 
 ## Contents
@@ -35,6 +37,8 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 ## Running it
 
 Open `index.html` in a recent desktop browser; no server is needed. The synth is developed and tested with Chromium. Other browsers that implement the Web Audio API should work but have not been tested.
+
+**Installing as an app.** When the page is served over HTTPS (for example from GitHub Pages) or from `localhost`, the browser offers to install Oscillatorium (install icon in the address bar of Chrome and Edge). The installed app opens in its own window and also works offline: a service worker (`sw.js`) keeps a copy of the files, and online it always loads the latest version first. This does not work when `index.html` is opened directly from disk (`file://`); the synth itself works there as before. Release note: change `CACHE_NAME` in `sw.js` with each new version.
 
 Browsers do not allow audio to start without a user action, so the synth is silent until you press **START SYNTH**.
 
