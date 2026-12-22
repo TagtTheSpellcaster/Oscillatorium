@@ -1,5 +1,5 @@
 /* ==========================================================================
-   RESET & VARIABILI GLOBALI
+   RESET & GLOBAL VARIABLES
    ========================================================================== */
 * {
     box-sizing: border-box;
@@ -36,7 +36,7 @@ body {
 }
 
 /* ==========================================================================
-   CHASSIS IN LEGNO VINTAGE
+   VINTAGE WOODEN CHASSIS
    ========================================================================== */
 .wooden-chassis {
     width: 1280px;
@@ -168,12 +168,12 @@ body {
 }
 
 /* ==========================================================================
-   RACK VIEWPORT & CAVI SVG
+   RACK VIEWPORT & SVG CABLES
    ========================================================================== */
 .rack-viewport {
     position: relative;
     width: 100%;
-    height: 580px; /* due file di moduli da 260 px + 30 px di spazio per i cavi */
+    height: 580px; /* two rows of 260 px modules + 30 px of space for the cables */
     background: #111;
     border: 3px solid #000;
     border-radius: 4px;
@@ -191,8 +191,8 @@ body {
     pointer-events: none;
 }
 
-/* I cavi non ricevono eventi del puntatore: non devono coprire manopole, select e jack.
-   Hover e rimozione sono gestiti da app.js con un test geometrico (findCableAt). */
+/* Cables do not receive pointer events: they must not cover knobs, selects and jacks.
+   Hover and removal are handled by app.js with a geometric test (findCableAt). */
 .cable-canvas path {
     pointer-events: none;
     transition: stroke-width 0.1s;
@@ -211,12 +211,12 @@ body {
 }
 
 /* ==========================================================================
-   PANNELLI MODULI
+   MODULE PANELS
    ========================================================================== */
 .module-panel {
     position: absolute;
     width: 150px;
-    height: 260px; /* pannelli compatti */
+    height: 260px; /* compact panels */
     background: var(--panel-bg);
     border: 2px solid var(--panel-border);
     box-shadow: 3px 5px 15px rgba(0,0,0,0.7), inset 1px 1px 0 var(--panel-inset);
@@ -226,7 +226,7 @@ body {
     padding: 10px 6px 5px 6px;
     box-sizing: border-box;
     cursor: default;
-    touch-action: none; /* il trascinamento di moduli, jack e manopole non deve essere preso dallo scroll */
+    touch-action: none; /* dragging modules, jacks and knobs must not be taken over by scrolling */
 }
 
 .module-panel.dragging {
@@ -235,7 +235,7 @@ body {
     box-shadow: 6px 10px 24px rgba(0,0,0,0.85), inset 1px 1px 0 var(--panel-inset);
 }
 
-/* Slot di destinazione durante il trascinamento di un modulo */
+/* Target slot while dragging a module */
 .slot-marker {
     position: absolute;
     z-index: 40;
@@ -246,7 +246,7 @@ body {
     pointer-events: none;
 }
 
-/* Viti Metalliche */
+/* Metal screws */
 .module-panel::before, .module-panel::after {
     content: '';
     position: absolute;
@@ -265,7 +265,7 @@ body {
     border-bottom: 2px solid #333;
     padding-bottom: 2px;
     margin-bottom: 3px;
-    cursor: grab;          /* maniglia di trascinamento del modulo */
+    cursor: grab;          /* module drag handle */
     touch-action: none;
     user-select: none;
 }
@@ -290,7 +290,7 @@ body {
     min-height: 0;
 }
 
-/* Manopole su due colonne (ATT/OFFSET) */
+/* Knobs in two columns (ADSR, ATT/OFFSET) */
 .knob-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -338,7 +338,7 @@ body {
 }
 
 /* ==========================================================================
-   MANOPOLE (KNOBS)
+   KNOBS
    ========================================================================== */
 .knob-container {
     position: relative;
@@ -425,7 +425,7 @@ body {
     box-shadow: 0 2px 4px rgba(0,0,0,0.8);
 }
 
-/* Feedback durante il trascinamento del cavo */
+/* Feedback while dragging a cable */
 .jack.jack-compatible {
     box-shadow: 0 0 0 2px var(--accent-gold), 0 0 8px var(--accent-gold);
 }
@@ -446,7 +446,7 @@ body {
     white-space: nowrap;
 }
 
-/* Indicatore LED */
+/* LED indicator */
 .led-indicator {
     width: 7px;
     height: 7px;
@@ -462,7 +462,7 @@ body {
 }
 
 /* ==========================================================================
-   TASTIERA VIRTUALE
+   VIRTUAL KEYBOARD
    ========================================================================== */
 .keyboard-panel {
     background: #1a1a1a;
@@ -532,7 +532,7 @@ body {
     border: 1px solid #000;
     border-radius: 0 0 3px 3px;
     position: absolute;
-    transform: translateX(-50%); /* centra il tasto sul confine tra due bianchi (left impostato da app.js) */
+    transform: translateX(-50%); /* centres the key on the boundary between two white keys (left is set by app.js) */
     z-index: 2;
     cursor: pointer;
     box-shadow: 2px 3px 5px rgba(0,0,0,0.8), inset 0 1px 1px rgba(255,255,255,0.3);
@@ -556,7 +556,7 @@ body {
 
 
 /* ==========================================================================
-   TUTORIAL INTEGRATO
+   INTEGRATED TUTORIAL
    ========================================================================== */
 #btn-tutorial.active {
     background: var(--accent-gold);
@@ -698,7 +698,7 @@ body {
 
 .t-nav { display: flex; gap: 6px; justify-content: flex-end; margin-top: 10px; }
 
-/* Evidenziazioni sul rack */
+/* Highlights on the rack */
 .jack.jack-hint {
     animation: jack-hint 1s ease-in-out infinite;
 }
@@ -717,3 +717,60 @@ body {
     stroke-dasharray: 10 6;
     filter: drop-shadow(0 0 5px #fff);
 }
+
+
+/* Footer: copyright and version */
+.app-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0 6px;
+    font-size: 11px;
+    letter-spacing: 1px;
+    color: #c9a85a;
+}
+
+
+/* MIDI controls in the keyboard header */
+.midi-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    margin-right: 18px;
+    font-size: 11px;
+    color: #aaa;
+}
+
+.midi-controls select {
+    background: #2b2b2b;
+    color: #fff;
+    border: 1px solid #555;
+    padding: 3px 6px;
+    border-radius: 3px;
+    font-family: inherit;
+    font-size: 11px;
+    max-width: 180px;
+}
+
+.midi-controls [hidden] { display: none; }
+
+/* Short messages (patch saved / load failed) */
+.toast {
+    position: fixed;
+    left: 16px;
+    bottom: 16px;
+    z-index: 600;
+    max-width: 360px;
+    padding: 8px 12px;
+    background: #111;
+    color: #eee;
+    border: 1px solid var(--accent-gold);
+    border-radius: 3px;
+    font-size: 12px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+}
+
+.toast.visible { opacity: 1; }

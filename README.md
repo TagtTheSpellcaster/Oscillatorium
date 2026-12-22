@@ -1,0 +1,285 @@
+# Organum Modulare
+
+**Version 1.0**
+
+A virtual modular synthesizer that runs in the browser. It is written in plain JavaScript on top of the Web Audio API, with no dependencies and no build step. Modules are connected with patch cables, as on a hardware modular synth, and the sound is produced by the signal path you build.
+
+## Contents
+
+1. [Features](#features)
+2. [Running it](#running-it)
+3. [Getting started](#getting-started)
+4. [User interface](#user-interface)
+5. [How a subtractive synthesizer works](#how-a-subtractive-synthesizer-works)
+6. [Module reference](#module-reference)
+7. [Presets](#presets)
+8. [Saving and loading patches](#saving-and-loading-patches)
+9. [Keyboard](#keyboard)
+10. [MIDI keyboard](#midi-keyboard)
+11. [Technical notes](#technical-notes)
+12. [Files](#files)
+13. [License](#license)
+
+## Features
+
+- 12 modules: 2 VCOs, noise generator, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller and output.
+- Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
+- Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
+- Modules can be rearranged in a 7 × 2 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules.
+- Seven presets, including an empty patch (INIT).
+- Patches can be saved to and loaded from JSON files; the last session is restored automatically.
+- MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
+- Integrated interactive tutorial with ten lessons.
+- Playable with the on-screen keyboard, the computer keyboard or a touch screen.
+
+## Running it
+
+Open `index.html` in a recent desktop browser; no server is needed. The synth is developed and tested with Chromium. Other browsers that implement the Web Audio API should work but have not been tested.
+
+Browsers do not allow audio to start without a user action, so the synth is silent until you press **START SYNTH**.
+
+## Getting started
+
+1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
+2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If you hear nothing, lesson 9 lists what to check.
+4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
+
+## User interface
+
+| Element | Function |
+|---|---|
+| **START SYNTH** | Creates the audio context and loads BASIC SYNTH. Required before any sound. |
+| **TUTORIAL** | Opens or closes the tutorial panel. |
+| **PRESET** | Loads a ready-made patch. Cables are replaced and every knob returns to its initial value. |
+| **RESET PATCH** | Removes all cables and loads BASIC SYNTH. |
+| **SAVE / LOAD** | Saves the current patch to a JSON file, or loads one. See [Saving and loading patches](#saving-and-loading-patches). |
+| **ENABLE MIDI** | Asks the browser for access to MIDI inputs. See [MIDI keyboard](#midi-keyboard). |
+| **− OCT / + OCT** | Shifts the keyboard (and incoming MIDI notes) by whole octaves (octave 2 to 6, default 4). |
+
+**Cables**
+
+- Drag from a jack to another jack of the same type to connect them. An output goes to an input; if you start from an input the cable is oriented automatically.
+- Several cables can leave one output, and several cables can reach the same input. Signals on the same input are summed.
+- Double-click a cable to delete it. A cable is highlighted when the pointer is over it.
+- **Colours:** red = audio, yellow = CV, green = gate.
+
+**Knobs:** drag vertically to change a value. Double-click a knob to reset it to its initial value. CUTOFF and TIME (MS) use a logarithmic scale.
+
+**Modules:** drag by the title bar to move a module to another slot (or swap it with the one already there). The body of a module is not draggable, so a missed knob does not move the panel.
+
+## How a subtractive synthesizer works
+
+Subtractive synthesis starts from a sound that is rich in harmonics and *removes* part of it. The classic signal path has three stages:
+
+```
+ oscillator (VCO)  →  filter (VCF)  →  amplifier (VCA)  →  output
+   generates the       removes            sets the
+   raw waveform        harmonics          volume over time
+```
+
+**1. The oscillator (VCO).** It produces a periodic waveform whose frequency defines the pitch. The waveform defines the harmonic content:
+
+- *Sawtooth*: all harmonics, bright and buzzy.
+- *Square*: odd harmonics only, hollow.
+- *Triangle*: odd harmonics that fall off quickly, soft.
+- *Sine*: the fundamental only, pure.
+
+**2. The filter (VCF).** It attenuates part of the spectrum. A *low-pass* filter lets low frequencies through and attenuates the ones above the **cutoff**: lowering the cutoff makes the sound darker. *High-pass* does the opposite; *band-pass* keeps a band around the cutoff. **Resonance** boosts the region around the cutoff and gives the characteristic whistling or "wow" sound when the cutoff moves.
+
+**3. The amplifier (VCA).** It sets the volume. Without a controller the VCA is either always open or always closed; connecting an envelope to it makes the sound start and stop with each note.
+
+**Control signals.** The rest of the synth exists to *move* the parameters of those three stages over time. Parameters that can be controlled are the ones that have a **CV** (control voltage) input.
+
+- **Envelope (ADSR).** Triggered by the gate, it produces a CV that goes through four stages: **Attack** (time to rise to the peak), **Decay** (time to fall to the sustain level), **Sustain** (level held while the key is down) and **Release** (time to fall to zero after the key is released). On the VCA it shapes the volume; on the filter cutoff it shapes the brightness.
+- **LFO (low-frequency oscillator).** An oscillator slower than the audible range (here 0.1 to 20 Hz) used as a CV source. On the pitch it gives vibrato, on the cutoff a wah effect.
+- **Gate.** A signal that is on while a key is held and off otherwise. It tells envelopes when to start and when to release.
+- **Pitch CV.** The keyboard sends a CV that sets the oscillator pitch, with the **1 V/octave** standard: one unit of CV is one octave, so one semitone is 1/12.
+
+**Why use cables.** In a modular system nothing is connected by default. Which envelope controls which parameter, how many oscillators feed a filter, whether the LFO modulates pitch or cutoff: it is all decided by the cables. This is also why a patch with no cables, or with a missing cable (for example a VCA without an envelope), is silent.
+
+## Module reference
+
+Ranges and defaults are those of the knobs in the interface.
+
+### VCO 1, VCO 2 (oscillators)
+
+| Control | Range | Default | Notes |
+|---|---|---|---|
+| WAVEFORM | SAW, SQUARE, TRI, SINE | SAW | |
+| OCTAVE | −2 to +2 | 0 | Whole octaves. |
+| DETUNE | −50 to +50 cents | 0 | Fine tuning. |
+| MOD DEPTH (CENT) | 0 to 200 | 30 | Pitch change, in cents, per unit of CV at MOD CV. |
+
+Jacks: **PITCH CV** (in, 1 V/octave), **MOD CV** (in, for vibrato), **AUDIO OUT**.
+
+### NOISE
+
+| Control | Range | Default |
+|---|---|---|
+| TYPE | WHITE, PINK | WHITE |
+| LEVEL | 0 to 1 | 0.5 |
+
+Jack: **NOISE OUT**. White noise has equal energy per frequency; pink noise has equal energy per octave and sounds darker.
+
+### VCF (filter)
+
+| Control | Range | Default | Notes |
+|---|---|---|---|
+| TYPE | LOWPASS, HIGHPASS, BANDPASS | LOWPASS | |
+| CUTOFF | 20 to 12000 Hz | 1000 | Logarithmic scale. |
+| RESONANCE | 0 to 20 | 1 | |
+
+Jacks: **AUDIO IN**, **CUTOFF CV** (in), **AUDIO OUT**. The CV input moves the cutoff by 2 octaves per unit of CV.
+
+### VCA (amplifier)
+
+| Control | Range | Default |
+|---|---|---|
+| INITIAL GAIN | 0 to 1 | 0 |
+| CV AMOUNT | 0 to 1 | 1 |
+
+Gain = INITIAL GAIN + CV × CV AMOUNT, limited between 0 and 1. Jacks: **AUDIO IN**, **CV IN**, **AUDIO OUT**.
+
+### ADSR 1, ADSR 2 (envelopes)
+
+| Control | Range | Default |
+|---|---|---|
+| ATTACK | 0.001 to 3 s | 0.01 |
+| DECAY | 0.01 to 3 s | 0.2 |
+| SUSTAIN | 0 to 1 | 0.5 |
+| RELEASE | 0.01 to 5 s | 0.5 |
+
+Jacks: **GATE IN**, **ENV OUT** (CV, 0 to 1).
+
+### LFO
+
+| Control | Range | Default |
+|---|---|---|
+| WAVE | SINE, TRI, SQ, SAW | SINE |
+| RATE (HZ) | 0.1 to 20 Hz | 2 |
+| AMOUNT | 0 to 5 | 1 |
+
+Jack: **LFO OUT** (CV).
+
+### ATT/OFFSET (attenuator and offset)
+
+Two identical channels, A and B. Each channel computes *output = input × LEVEL + OFFSET*.
+
+| Control | Range | Default |
+|---|---|---|
+| LEVEL A, LEVEL B | −1 to +1 | 1 |
+| OFFSET A, OFFSET B | −1 to +1 | 0 |
+
+A negative LEVEL inverts the CV. With nothing connected to the input, the channel outputs only the OFFSET, which gives a fixed CV. Jacks: **IN A**, **OUT A**, **IN B**, **OUT B**.
+
+### DELAY
+
+| Control | Range | Default |
+|---|---|---|
+| TIME (MS) | 10 to 1000 ms | 300 |
+| FEEDBACK | 0 to 0.95 | 0.4 |
+| MIX | 0 to 1 | 0.3 |
+
+Repeats pass through a 4 kHz low-pass filter, so each repeat is darker than the previous one. Jacks: **AUDIO IN**, **AUDIO OUT**.
+
+### KEYBOARD
+
+Sends the pitch of the held key and the gate. Jacks: **PITCH CV** (out), **GATE OUT**. The gate can be connected to several inputs at once. With several keys held, the last pressed note sounds; releasing it returns to the previous held key without retriggering the envelope.
+
+### OUTPUT
+
+| Control | Range | Default |
+|---|---|---|
+| VOLUME | 0 to 1 | 0.7 |
+
+Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds about −66 dBFS.
+
+## Presets
+
+| Preset | Description |
+|---|---|
+| BASIC SYNTH | KEYBOARD → VCO 1 → VCF → VCA → OUTPUT, with ADSR 1 on the VCA. |
+| INIT PATCH | No cables, all controls at their initial values. |
+| LFO FILTER MOD | BASIC SYNTH with the LFO on the filter cutoff (wah). |
+| VIBRATO | BASIC SYNTH with the LFO on the VCO pitch (RATE 5.5 Hz). |
+| DUAL VCO | Two oscillators, VCO 2 detuned by 8 cents, summed at the filter input. |
+| FILTER ENVELOPE | ADSR 2 → ATT/OFFSET → VCF cutoff: the filter opens and closes on each note. |
+| NOISE + DELAY | Noise through a band-pass filter, short envelope, then delay: a percussive sound with echo. |
+
+## Saving and loading patches
+
+- **SAVE** downloads the whole state of the rack as `organum-modulare-patch.json`: cables, the value of every knob and selector, and the position of every module.
+- **LOAD** reads such a file and replaces the current patch. If the file is not a valid patch, nothing is changed and a message is shown. Modules, jacks and controls that the file mentions but the synth does not have are ignored. The preset menu shows **CUSTOM PATCH** after a load.
+- **Autosave.** The patch is also stored automatically in the browser (`localStorage`) a moment after every change, and is restored the next time you press START SYNTH. **RESET PATCH** returns to BASIC SYNTH. The autosave belongs to the browser profile and to the page address: it is not shared between browsers or computers (use SAVE for that), and it is lost if you clear the site data.
+
+The file is plain JSON and contains no audio:
+
+```json
+{
+  "format": "organum-modulare-patch",
+  "version": 1,
+  "cables": [["kbd1", "pitchOut", "vco1", "cvPitch"]],
+  "controls": { "vco1": { "WAVEFORM": "sawtooth", "OCTAVE": 0 } },
+  "slots": ["vco1", "vco2", "noise1"]
+}
+```
+
+(`slots` lists the 14 rack positions, left to right and top to bottom; `null` is an empty slot. Both lists are shortened here.)
+
+## Keyboard
+
+The computer keys are mapped by physical position, so they work with any keyboard layout. The home row plays the white keys and the row above the black keys, starting from C:
+
+```
+ W E   T Y U   O P
+A S D F G H J K L ; '
+```
+
+That is C, C♯, D, D♯, E, F, F♯, G, G♯, A, A♯, B, C, C♯, D, D♯, E, F (18 notes). The on-screen keyboard spans two octaves. The **− OCT / + OCT** buttons shift both by octaves.
+
+Keys are ignored while a text field or a drop-down menu has focus, and when Ctrl, Alt or Cmd is held.
+
+## MIDI keyboard
+
+Press **ENABLE MIDI** (available after START SYNTH) and allow MIDI access in the browser. A device menu and a channel menu appear in the keyboard bar. The choice is remembered, and MIDI is re-enabled automatically the next time.
+
+| Message | Effect |
+|---|---|
+| Note on / note off | Plays the note. Note 60 (middle C) is the virtual keyboard's C4. The **− OCT / + OCT** buttons transpose incoming notes too. |
+| Pitch bend | ±2 semitones, added to the PITCH CV of KEYBOARD. |
+| All Notes Off, All Sound Off | Releases the held notes. |
+
+Everything else is ignored, including **velocity**, the mod wheel, the sustain pedal and system messages. The synth is monophonic like the rest of the keyboard: the last note played sounds, and releasing it returns to the previous held key.
+
+- **Device:** *All inputs* or one input. **Channel:** *Omni* or 1 to 16.
+- If the selected device is unplugged, held notes are released and the menu returns to *All inputs*.
+- Web MIDI is available in Chromium-based browsers (Chrome, Edge) and, with a permission prompt, in recent Firefox. As far as I know Safari does not support it. Some browsers only allow it on pages served over HTTPS or from `localhost` or a local file.
+- It was tested with a simulated MIDI device, not yet with physical hardware.
+
+## Technical notes
+
+- Pitch CV: 1200 cents per unit (1 V/octave). VCF cutoff CV: 2400 cents per unit.
+- Each VCA gain is limited between 0 and 1 by a waveshaper.
+- Noise is generated into 2-second looping buffers; pink noise uses the Paul Kellet filter approximation.
+- Cables are drawn in an SVG layer above the modules and are hit-tested geometrically (7 px tolerance).
+- Layout is fixed at 1280 px wide; the page scrolls horizontally on narrower windows.
+- Pitch bend is applied as an offset to the keyboard's pitch CV (in semitones divided by 12), smoothed with a 10 ms time constant.
+
+## Files
+
+| File | Content |
+|---|---|
+| `index.html` | Page structure. |
+| `style.css` | Styles. |
+| `app.js` | Audio engine, modules, cables, presets and tutorial. |
+| `LICENSE` | GNU General Public License, version 3. |
+| `README.md` | This file. |
+
+## License
+
+Organum Modulare is free software, licensed under the **GNU General Public License, version 3** (see `LICENSE`). You may use, study, modify and redistribute it under the terms of that license. It comes with no warranty.
+
+---
+
+Officina degli Enigmi – Copyright © 2026 by Alessandro Valli

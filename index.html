@@ -1,18 +1,19 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PicoMoog - Sintetizzatore Modulare Virtuale</title>
+    <title>Organum Modulare - Virtual Modular Synthesizer</title>
+    <meta name="description" content="Organum Modulare 1.0: a virtual modular synthesizer built on the Web Audio API.">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
     <div id="app-container" class="wooden-chassis">
-        <!-- Barra Superiore / Header Principale -->
+        <!-- Top bar / main header -->
         <header class="top-bar">
             <div class="brand-badge">
-                <span class="brand-title">PicoMoog</span>
-                <span class="brand-sub">ANALOG SYNTHESIZER MODEL-V</span>
+                <span class="brand-title">Organum Modulare</span>
+                <span class="brand-sub">VIRTUAL MODULAR SYNTHESIZER</span>
             </div>
 
             <div class="header-controls">
@@ -31,32 +32,47 @@
                     </select>
                 </div>
 
+                <button id="btn-save" class="btn" disabled title="Save the patch as a JSON file">SAVE</button>
+                <button id="btn-load" class="btn" disabled title="Load a patch from a JSON file">LOAD</button>
+                <input type="file" id="patch-file" accept=".json,application/json" hidden>
+
                 <button id="btn-reset" class="btn btn-danger" disabled>RESET PATCH</button>
             </div>
         </header>
 
-        <!-- Area Moduli e Cavi SVG -->
+        <!-- Modules and SVG cables area -->
         <main id="rack-viewport" class="rack-viewport">
             <svg id="cable-canvas" class="cable-canvas"></svg>
             <div id="modules-rack" class="modules-rack">
-                <!-- I moduli vengono renderizzati dinamicamente da app.js -->
+                <!-- Modules are rendered dynamically by app.js -->
             </div>
         </main>
 
-        <!-- Tastiera Virtuale Bottom -->
+        <!-- Virtual keyboard -->
         <footer class="keyboard-panel">
             <div class="keyboard-header">
-                <span class="panel-label">CONTROLLER TASTIERA VIRTUALI &amp; FISICA (A-W-S-E-D-F...)</span>
+                <span class="panel-label">VIRTUAL &amp; PHYSICAL KEYBOARD CONTROLLER (A-W-S-E-D-F...)</span>
+                <div class="midi-controls">
+                    <button id="btn-midi" class="btn btn-small" disabled title="Use a MIDI keyboard">ENABLE MIDI</button>
+                    <select id="midi-device" hidden title="MIDI input device"></select>
+                    <select id="midi-channel" hidden title="MIDI channel"></select>
+                    <span id="midi-status"></span>
+                </div>
                 <div class="octave-controls">
                     <button id="btn-octave-down" class="btn btn-small">- OCT</button>
-                    <span id="octave-display">OTTAVA: 4</span>
+                    <span id="octave-display">OCTAVE: 4</span>
                     <button id="btn-octave-up" class="btn btn-small">+ OCT</button>
                 </div>
             </div>
             <div id="virtual-keyboard" class="virtual-keyboard">
-                <!-- Generata dinamicamente in JS per 2 ottave -->
+                <!-- Generated dynamically in JS for 2 octaves -->
             </div>
         </footer>
+
+        <div class="app-footer">
+            <span>Officina degli Enigmi &ndash; Copyright &copy; 2026 by Alessandro Valli</span>
+            <span>Version 1.0 &middot; GNU GPL v3</span>
+        </div>
     </div>
 
     <script src="app.js"></script>

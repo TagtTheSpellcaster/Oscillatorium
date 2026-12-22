@@ -1,6 +1,16 @@
 /**
- * VINTAGE MODULAR SYNTHESIZER - WEB AUDIO ENGINE & INTERFACE
- * Standard ES6+ Vanilla JavaScript
+ * ORGANUM MODULARE - Virtual modular synthesizer (Web Audio engine & interface)
+ * Version 1.0
+ *
+ * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
+ *
+ * SPDX-License-Identifier: GPL-3.0-only
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of
+ * the GNU General Public License version 3 as published by the Free Software Foundation.
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY;
+ * without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ * See the GNU General Public License for more details: <https://www.gnu.org/licenses/>.
  */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -18,13 +28,13 @@ document.addEventListener('DOMContentLoaded', () => {
             GATE_OUT: 'GATE_OUT'
         },
         cableColors: {
-            AUDIO: '#e74c3c', // Rosso
-            CV: '#f1c40f',    // Giallo
-            GATE: '#2ecc71'   // Verde
+            AUDIO: '#e74c3c', // Red
+            CV: '#f1c40f',    // Yellow
+            GATE: '#2ecc71'   // Green
         }
     };
 
-    // Stato del tutorial integrato (vedi sezione 8b)
+    // Integrated tutorial state (see section 8b)
     const TUT = {
         open: false, lesson: null, intro: false, step: 0, busy: false, noteSeen: false,
         completed: new Set(), hintPatches: new Set(), placed: false, raf: 0,
@@ -34,17 +44,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = {
         audioCtx: null,
         isStarted: false,
-        octaveOffset: 0, // Ottava di base tastiera (0 = C4)
+        octaveOffset: 0, // Keyboard base octave (0 = C4)
         modules: {},
-        patches: [], // Lista connessioni attive
-        dragCable: null, // Dati cavo in fase di trascinamento
-        dragModule: null, // Dati modulo in fase di drag
-        slots: [], // id del modulo in ciascuno slot del rack (null = libero)
+        patches: [], // List of active connections
+        dragCable: null, // Cable being dragged
+        dragModule: null, // Module being dragged
+        slots: [], // module id in each rack slot (null = empty)
         activeNotes: new Set()
     };
 
-    // Mappatura tasti fisici PC -> semitoni da C, per event.code (posizione fisica del tasto,
-    // indipendente dal layout). Semicolon e Quote sono la posizione di ò e à sulla tastiera italiana.
+    // Physical PC key -> semitones from C, by event.code (physical key position,
+    // independent of the layout). Semicolon and Quote are the position of ò and à on an Italian keyboard.
     const KEYMAP = {
         KeyA: 0,  KeyW: 1,  KeyS: 2,  KeyE: 3,  KeyD: 4,  KeyF: 5,  KeyT: 6,
         KeyG: 7,  KeyY: 8,  KeyH: 9,  KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13,
@@ -76,8 +86,8 @@ document.addEventListener('DOMContentLoaded', () => {
             this.y = y;
             this.jacks = {};
             this.element = null;
-            // Controlli regolabili del modulo (manopole e selettori), per etichetta:
-            // { set(valore), reset() }. Usati dai preset per ripristinare o impostare i valori.
+            // Adjustable controls of the module (knobs and selects), by label:
+            // { kind, get(), set(value), reset() }. Used by presets, patch load/save and the tutorial.
             this.controls = {};
         }
 
@@ -91,10 +101,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         registerSelectControl(label, select, defaultValue, apply) {
             const set = (v) => {
+                if (![...select.options].some(o => o.value === v)) return; // value not offered by this select
                 select.value = v;
                 apply(v);
             };
-            this.controls[label] = { set, reset: () => set(defaultValue) };
+            this.controls[label] = { kind: 'select', get: () => select.value, set, reset: () => set(defaultValue) };
         }
 
         renderBase(width = 150) {
@@ -114,7 +125,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return panel;
         }
 
-        // Unisce tutte le righe di jack del pannello in una sola (risparmia altezza)
+        // Merges all the jack rows of the panel into one (saves height)
         mergeJackRows() {
             if (!this.element) return;
             const rows = [...this.element.querySelectorAll('.jacks-row')];
@@ -131,7 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 label,
                 type,
                 audioNode,
-                param, // Se presente, è un AudioParam per CV
+                param, // If present, an AudioParam used for CV
                 moduleId: this.id,
                 element: null
             };
@@ -159,8 +170,8 @@ document.addEventListener('DOMContentLoaded', () => {
             return wrapper;
         }
 
-        // taper: 'linear' (default) oppure 'log' (esponenziale, richiede min > 0).
-        // Con 'log' la corsa della manopola è proporzionale al rapporto tra le frequenze, non alla differenza.
+        // taper: 'linear' (default) or 'log' (exponential, requires min > 0).
+        // With 'log' the knob travel is proportional to the frequency ratio, not to the difference.
         createKnobElement(label, min, max, value, step, onChange, taper = 'linear') {
             const group = document.createElement('div');
             group.className = 'control-group';
@@ -184,10 +195,10 @@ document.addEventListener('DOMContentLoaded', () => {
             group.appendChild(knobContainer);
             group.appendChild(valDisplay);
 
-            // Logica di Interazione Manopola
+            // Knob interaction logic
             let currentValue = value;
 
-            // Conversione valore <-> posizione normalizzata della manopola (0-1)
+            // Conversion value <-> normalized knob position (0-1)
             const isLog = taper === 'log' && min > 0;
             const toNorm = (v) => isLog ? Math.log(v / min) / Math.log(max / min) : (v - min) / (max - min);
             const fromNorm = (n) => isLog ? min * Math.pow(max / min, n) : min + n * (max - min);
@@ -214,12 +225,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const onPointerMove = (e) => {
                 const deltaY = startY - e.clientY;
-                const sensitivity = e.shiftKey ? 0.001 : 0.005; // Shift per regolazione fine
-                // Si muove la posizione normalizzata: per taper lineare equivale al calcolo precedente
+                const sensitivity = e.shiftKey ? 0.001 : 0.005; // Shift for fine adjustment
+                // The normalized position is moved: for a linear taper this equals the previous calculation
                 const norm = Math.max(0, Math.min(1, toNorm(startVal) + deltaY * sensitivity));
                 let newVal = Math.max(min, Math.min(max, fromNorm(norm)));
                 
-                // Snap a step
+                // Snap to step
                 if (step >= 1) {
                     newVal = Math.round(newVal / step) * step;
                 }
@@ -242,9 +253,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateKnobUI(currentValue);
                 onChange(currentValue);
             };
-            this.controls[label] = { set: setValue, reset: () => setValue(value) };
+            this.controls[label] = { kind: 'knob', get: () => currentValue, set: setValue, reset: () => setValue(value) };
 
-            // Reset al doppio click
+            // Reset on double click
             knobContainer.addEventListener('dblclick', () => setValue(value));
 
             return group;
@@ -263,7 +274,7 @@ document.addEventListener('DOMContentLoaded', () => {
             this.osc.frequency.setValueAtTime(261.63, state.audioCtx.currentTime); // C4
             this.osc.start();
 
-            // Modulatore Frequenza (CV In converter)
+            // Frequency modulator (CV In converter)
             this.cvGain = state.audioCtx.createGain();
             this.cvGain.gain.value = 1200; // 1V/Octave -> 1200 cents/V
             this.cvGain.connect(this.osc.detune);
@@ -272,11 +283,11 @@ document.addEventListener('DOMContentLoaded', () => {
             this.outputGain.gain.value = 0.8;
             this.osc.connect(this.outputGain);
 
-            // Ingresso di modulazione (vibrato, FM lenta, inviluppo di pitch), separato da PITCH CV.
-            // PITCH CV resta 1V/ottava (1200 cents per unità) per la tastiera; MOD CV ha una
-            // profondità regolabile in cents per unità di CV (manopola MOD DEPTH).
+            // Modulation input (vibrato, slow FM, pitch envelope), separate from PITCH CV.
+            // PITCH CV stays 1V/octave (1200 cents per unit) for the keyboard; MOD CV has an
+            // adjustable depth in cents per unit of CV (MOD DEPTH knob).
             this.modGain = state.audioCtx.createGain();
-            this.modGain.gain.value = 30; // ±30 cents con segnale in ingresso di ampiezza 1
+            this.modGain.gain.value = 30; // ±30 cents with an input signal of amplitude 1
             this.modGain.connect(this.osc.detune);
 
             this.registerJack('cvPitch', 'PITCH CV', CONFIG.jackTypes.CV_IN, this.cvGain);
@@ -358,7 +369,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // CV Cutoff Input Scaling
             this.cvGain = state.audioCtx.createGain();
-            this.cvGain.gain.value = 2400; // Sensibilità modulazione filtro in Cents
+            this.cvGain.gain.value = 2400; // Filter modulation sensitivity in cents
             this.cvGain.connect(this.filter.detune);
 
             this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.filter);
@@ -423,14 +434,14 @@ document.addEventListener('DOMContentLoaded', () => {
             super(id, 'VCA', x, y);
 
             this.gainNode = state.audioCtx.createGain();
-            this.gainNode.gain.value = 0.0; // Inizialmente silente, controllato da CV/Envelope
+            this.gainNode.gain.value = 0.0; // Initially silent, controlled by CV/envelope
 
             this.cvAmountGain = state.audioCtx.createGain();
             this.cvAmountGain.gain.value = 1.0;
-            // Il guadagno effettivo è clamp(INITIAL GAIN + CV * CV AMOUNT), applicato al parametro gain:
-            // senza limite un LFO bipolare porterebbe il guadagno sotto zero (inversione di fase,
-            // non tremolo). Il WaveShaper (curva su [-1, 1]: -1 -> 0, 0 -> 0, 1 -> 1; fuori
-            // intervallo resta al valore estremo) tiene il guadagno tra 0 e 1.
+            // The effective gain is clamp(INITIAL GAIN + CV * CV AMOUNT), applied to the gain parameter:
+            // without a limit a bipolar LFO would push the gain below zero (phase inversion,
+            // not tremolo). The WaveShaper (curve over [-1, 1]: -1 -> 0, 0 -> 0, 1 -> 1; outside the
+            // range it stays at the extreme value) keeps the gain between 0 and 1.
             this.initialGainSource = state.audioCtx.createConstantSource();
             this.initialGainSource.offset.value = 0.0;
             this.initialGainSource.start();
@@ -492,7 +503,7 @@ document.addEventListener('DOMContentLoaded', () => {
             this.sustain = 0.5;
             this.release = 0.5;
 
-            // Il modulo genera una costante DC (valore 1) la cui ampiezza è modulata dal profilo envelope
+            // The module generates a DC constant (value 1) whose amplitude is modulated by the envelope profile
             this.constantSource = state.audioCtx.createConstantSource();
             this.constantSource.offset.value = 1.0;
             this.constantSource.start();
@@ -501,7 +512,7 @@ document.addEventListener('DOMContentLoaded', () => {
             this.envGain.gain.value = 0.0;
             this.constantSource.connect(this.envGain);
 
-            // Virtual Receiver per Trigger Gate
+            // Virtual receiver for gate triggers
             this.gateDummyNode = {
                 triggerGate: (active) => this.handleGate(active)
             };
@@ -620,7 +631,7 @@ document.addEventListener('DOMContentLoaded', () => {
             super(id, 'OUTPUT', x, y);
 
             this.masterGain = state.audioCtx.createGain();
-            this.masterGain.gain.value = 0.7; // Output di sicurezza
+            this.masterGain.gain.value = 0.7; // Safety output level
 
             this.limiter = state.audioCtx.createDynamicsCompressor();
             this.limiter.threshold.value = -1.0;
@@ -632,7 +643,7 @@ document.addEventListener('DOMContentLoaded', () => {
             this.masterGain.connect(this.limiter);
             this.limiter.connect(state.audioCtx.destination);
 
-            // Rilevatore di livello per il LED SIGNAL: presa in parallelo dopo il volume, non altera il segnale
+            // Level detector for the SIGNAL LED: a parallel tap after the volume, it does not alter the signal
             this.meter = state.audioCtx.createAnalyser();
             this.meter.fftSize = 1024;
             this.meterData = new Float32Array(this.meter.fftSize);
@@ -646,7 +657,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const a = Math.abs(this.meterData[i]);
                     if (a > peak) peak = a;
                 }
-                const on = peak > 0.0005; // circa -66 dBFS
+                const on = peak > 0.0005; // about -66 dBFS
                 if (on !== ledOn) {
                     const led = this.element && this.element.querySelector('#master-led');
                     if (led) {
@@ -656,7 +667,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
                 requestAnimationFrame(updateLed);
             };
-            requestAnimationFrame(updateLed); // il primo frame arriva dopo render(): il LED esiste già
+            requestAnimationFrame(updateLed); // the first frame comes after render(): the LED already exists
 
             this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.masterGain);
 
@@ -672,7 +683,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 this.masterGain.gain.setValueAtTime(val, state.audioCtx.currentTime);
             });
 
-            // LED Indicatore Audio Attivo
+            // Audio activity indicator LED
             const ledGroup = document.createElement('div');
             ledGroup.className = 'control-group';
             ledGroup.innerHTML = '<span class="control-label">SIGNAL</span><div class="led-indicator" id="master-led"></div>';
@@ -695,11 +706,11 @@ document.addEventListener('DOMContentLoaded', () => {
             super(id, 'NOISE', x, y);
 
             const ctx = state.audioCtx;
-            const length = Math.floor(ctx.sampleRate * 2); // 2 secondi di rumore in loop
+            const length = Math.floor(ctx.sampleRate * 2); // 2 seconds of looping noise
 
             const white = new Float32Array(length);
             const pink = new Float32Array(length);
-            // Rumore rosa: filtro di Paul Kellet (approssimazione a -3 dB/ottava)
+            // Pink noise: Paul Kellet filter (approximation of -3 dB/octave)
             let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
             for (let i = 0; i < length; i++) {
                 const w = Math.random() * 2 - 1;
@@ -779,9 +790,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // --- 9. ATTENUATOR / OFFSET MODULE (due canali) ---
-    // Ogni canale: uscita = ingresso * LEVEL + OFFSET. LEVEL è bipolare (attenuverter):
-    // valori negativi invertono il segnale. Senza cavo in ingresso il canale è una sorgente di CV fissa.
+    // --- 9. ATTENUATOR / OFFSET MODULE (two channels) ---
+    // Each channel: output = input * LEVEL + OFFSET. LEVEL is bipolar (attenuverter):
+    // negative values invert the signal. With no cable at the input the channel is a fixed CV source.
     class AttenuatorModule extends BaseModule {
         constructor(id, x, y) {
             super(id, 'ATT/OFFSET', x, y);
@@ -854,8 +865,8 @@ document.addEventListener('DOMContentLoaded', () => {
             this.delay = ctx.createDelay(1.0);
             this.delay.delayTime.value = 0.3;
 
-            // Anello di feedback: delay -> filtro passa-basso (smorza le alte ad ogni ripetizione)
-            // -> guadagno di feedback (massimo 0.95: sotto 1 le ripetizioni decadono sempre) -> delay
+            // Feedback loop: delay -> low-pass filter (darkens the highs at each repeat)
+            // -> feedback gain (maximum 0.95: below 1 the repeats always decay) -> delay
             this.damping = ctx.createBiquadFilter();
             this.damping.type = 'lowpass';
             this.damping.frequency.value = 4000;
@@ -885,7 +896,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const content = document.createElement('div');
             content.className = 'module-content';
 
-            // Tempo in scala logaritmica; il cambio è raccordato per evitare click e glissati bruschi
+            // Time on a logarithmic scale; the change is smoothed to avoid clicks and abrupt glides
             const knobTime = this.createKnobElement('TIME (MS)', 10, 1000, 300, 1, (val) => {
                 this.delay.delayTime.setTargetAtTime(val / 1000, state.audioCtx.currentTime, 0.05);
             }, 'log');
@@ -917,27 +928,29 @@ document.addEventListener('DOMContentLoaded', () => {
         constructor(id, x, y) {
             super(id, 'KEYBOARD', x, y);
 
-            // Generatore segnale CV Pitch Constant
+            // Pitch CV constant generator
             this.cvPitchSource = state.audioCtx.createConstantSource();
             this.cvPitchSource.offset.value = 0;
+            this.noteIndex = 0;
+            this.bend = 0;
             this.cvPitchSource.start();
 
-            // Virtual Gate Output Trigger: più bersagli possibili (un cavo gate per ogni ADSR collegato)
+            // Virtual gate output trigger: several targets possible (one gate cable for each connected ADSR)
             this.gateTargets = new Set();
 
             this.registerJack('pitchOut', 'PITCH CV', CONFIG.jackTypes.CV_OUT, this.cvPitchSource);
             this.registerJack('gateOut', 'GATE OUT', CONFIG.jackTypes.GATE_OUT, {
                 connectGate: (target) => {
                     this.gateTargets.add(target);
-                    // Cavo collegato mentre un tasto è premuto: il bersaglio parte subito in gate-on
+                    // Cable connected while a key is held: the target starts immediately in gate-on
                     if (state.activeNotes.size > 0 && typeof target.triggerGate === 'function') {
                         target.triggerGate(true);
                     }
                 },
                 disconnectGate: (target) => {
-                    // Rimuove solo il bersaglio del cavo scollegato; gli altri cavi gate restano attivi
+                    // Removes only the target of the disconnected cable; the other gate cables stay active
                     if (this.gateTargets.delete(target) && typeof target.triggerGate === 'function') {
-                        target.triggerGate(false); // evita un inviluppo bloccato in sustain
+                        target.triggerGate(false); // avoids an envelope stuck in sustain
                     }
                 }
             });
@@ -953,7 +966,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const infoText = document.createElement('div');
             infoText.style.fontSize = '9px';
             infoText.style.textAlign = 'center';
-            infoText.innerText = 'CONTROLLA PITCH E GATE TRAMITE LA TASTIERA IN BASSO.';
+            infoText.innerText = 'CONTROLS PITCH AND GATE VIA THE KEYBOARD BELOW.';
             content.appendChild(infoText);
 
             const jacksRow = document.createElement('div');
@@ -965,22 +978,29 @@ document.addEventListener('DOMContentLoaded', () => {
             panel.appendChild(content);
         }
 
-        // Converte l'indice di nota (relativo a C4) in CV 1V/ottava: 12 semitoni = 1 V
+        // Converts the note index (relative to C4) into a 1V/octave CV: 12 semitones = 1 V
         setPitch(noteIndex) {
-            this.cvPitchSource.offset.setValueAtTime(noteIndex / 12.0, state.audioCtx.currentTime);
+            this.noteIndex = noteIndex;
+            this.cvPitchSource.offset.setValueAtTime((noteIndex + this.bend) / 12.0, state.audioCtx.currentTime);
+        }
+
+        // Pitch bend in semitones (from the MIDI pitch wheel), added to the pitch CV
+        setBend(semitones) {
+            this.bend = semitones;
+            this.cvPitchSource.offset.setTargetAtTime((this.noteIndex + semitones) / 12.0, state.audioCtx.currentTime, 0.01);
         }
 
         playNote(noteIndex) {
             this.setPitch(noteIndex);
 
-            // Invia segnale Gate On
+            // Send gate-on signal
             this.gateTargets.forEach(target => {
                 if (typeof target.triggerGate === 'function') target.triggerGate(true);
             });
         }
 
         stopNote() {
-            // Invia segnale Gate Off
+            // Send gate-off signal
             this.gateTargets.forEach(target => {
                 if (typeof target.triggerGate === 'function') target.triggerGate(false);
             });
@@ -991,8 +1011,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // 4. PATCH & CABLE SYSTEM
     // ==========================================================================
 
-    // Le coordinate sono relative all'origine dell'SVG dei cavi (bordo del padding del rack),
-    // non al bordo esterno del rack: il rack ha un bordo di 3 px che altrimenti sfalserebbe i cavi.
+    // Coordinates are relative to the origin of the cables' SVG (edge of the rack padding),
+    // not to the outer edge of the rack: the rack has a 3 px border that would otherwise offset the cables.
     function getJackCoordinates(jackElement) {
         const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
         const jackRect = jackElement.getBoundingClientRect();
@@ -1015,8 +1035,8 @@ document.addEventListener('DOMContentLoaded', () => {
         return 'GATE';
     }
 
-    // Normalizza la direzione: restituisce { src, dest } con src = uscita e dest = ingresso,
-    // indipendentemente dall'ordine in cui l'utente ha trascinato il cavo. null se incompatibili.
+    // Normalizes the direction: returns { src, dest } with src = output and dest = input,
+    // regardless of the order in which the user dragged the cable. null if incompatible.
     function resolveEndpoints(aModuleId, aJackId, bModuleId, bJackId) {
         const a = { moduleId: aModuleId, jackId: aJackId };
         const b = { moduleId: bModuleId, jackId: bJackId };
@@ -1042,25 +1062,25 @@ document.addEventListener('DOMContentLoaded', () => {
         const srcJack = srcModule.jacks[srcJackId];
         const destJack = destModule.jacks[destJackId];
 
-        // Verifica se la connessione esiste già
+        // Check whether the connection already exists
         const exists = state.patches.some(p => 
             p.srcModuleId === srcModuleId && p.srcJackId === srcJackId &&
             p.destModuleId === destModuleId && p.destJackId === destJackId
         );
         if (exists) return false;
 
-        // Connessione AudioNode o Logic Gate
+        // AudioNode or logic gate connection
         if (srcJack.type === CONFIG.jackTypes.GATE_OUT) {
             srcJack.audioNode.connectGate(destJack.audioNode);
         } else {
             srcJack.audioNode.connect(destJack.audioNode);
         }
 
-        // Marca Jack Graficamente
+        // Mark the jack graphically
         srcJack.element.classList.add('connected');
         destJack.element.classList.add('connected');
 
-        // Aggiungi a registro patch
+        // Add to the patch registry
         const patch = {
             id: `patch-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
             srcModuleId,
@@ -1073,6 +1093,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         renderCables();
         tutorialRefresh();
+        scheduleAutosave();
         return true;
     }
 
@@ -1086,7 +1107,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const srcJack = srcModule.jacks[patch.srcJackId];
         const destJack = destModule.jacks[patch.destJackId];
 
-        // Scollegamento Web Audio
+        // Web Audio disconnection
         try {
             if (srcJack.type === CONFIG.jackTypes.GATE_OUT) {
                 srcJack.audioNode.disconnectGate(destJack.audioNode);
@@ -1094,13 +1115,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 srcJack.audioNode.disconnect(destJack.audioNode);
             }
         } catch (e) {
-            console.warn('Disconnessione nodo audio:', e);
+            console.warn('Audio node disconnection:', e);
         }
 
         state.patches.splice(idx, 1);
         tutorialRefresh();
+        scheduleAutosave();
 
-        // Aggiorna stato visuale dei Jack se non hanno altri cavi
+        // Update the jacks' visual state if they have no other cables
         [ { m: srcModule, j: srcJack, id: patch.srcJackId }, { m: destModule, j: destJack, id: patch.destJackId } ].forEach(item => {
             const hasOther = state.patches.some(p => 
                 (p.srcModuleId === item.m.id && p.srcJackId === item.id) ||
@@ -1118,14 +1140,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // 5. CABLE RENDERER (SVG BEZIER)
     // ==========================================================================
 
-    // Punti di controllo della curva: morbida, "gravitazionale" verso il basso
+    // Control points of the curve: soft, "gravitational" downwards
     function getBezierControls(p1, p2) {
         const dx = Math.abs(p2.x - p1.x);
         const dy = Math.abs(p2.y - p1.y);
         const slack = Math.max(dy * 0.5, Math.min(dx * 0.5, 150)) + 40;
 
-        // La curva sta nell'inviluppo dei punti di controllo: li si limita all'area visibile,
-        // così il cavo non esce dal rack (e non viene tagliato) sotto la fila inferiore.
+        // The curve lies within the hull of its control points: they are limited to the visible area,
+        // so the cable does not leave the rack (and is not clipped) below the bottom row.
         const svg = document.getElementById('cable-canvas');
         const maxY = svg && svg.clientHeight ? svg.clientHeight - 4 : Infinity;
         return {
@@ -1139,7 +1161,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
     }
 
-    // Distanza minima tra il punto (x, y) e il cavo, campionando la Bézier cubica in segmenti
+    // Minimum distance between the point (x, y) and the cable, sampling the cubic Bézier in segments
     function distanceToCable(p1, p2, x, y) {
         const { c1, c2 } = getBezierControls(p1, p2);
         const SEGMENTS = 40;
@@ -1166,9 +1188,9 @@ document.addEventListener('DOMContentLoaded', () => {
         return best;
     }
 
-    // Restituisce l'id del cavo più vicino al puntatore entro la tolleranza (px), o null.
-    // I cavi non ricevono eventi del puntatore (non devono coprire manopole e select),
-    // quindi hover e doppio click usano questo test geometrico.
+    // Returns the id of the cable nearest to the pointer within the tolerance (px), or null.
+    // Cables do not receive pointer events (they must not cover knobs and selects),
+    // so hover and double-click use this geometric test.
     function findCableAt(clientX, clientY, tolerance = 7) {
         const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
         const x = clientX - svgRect.left;
@@ -1192,7 +1214,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const svg = document.getElementById('cable-canvas');
         svg.innerHTML = ''; // Clear SVG
 
-        // Renderizza Cavi Permanenti
+        // Render permanent cables
         state.patches.forEach(patch => {
             const srcJackEl = state.modules[patch.srcModuleId].jacks[patch.srcJackId].element;
             const destJackEl = state.modules[patch.destModuleId].jacks[patch.destJackId].element;
@@ -1209,14 +1231,14 @@ document.addEventListener('DOMContentLoaded', () => {
             path.setAttribute('filter', 'drop-shadow(0px 4px 4px rgba(0,0,0,0.6))');
             path.dataset.patchId = patch.id;
 
-            // Il doppio click per rimuovere il cavo è gestito da setupInteractionListeners (hit-test geometrico)
+            // Double-click to remove the cable is handled by setupInteractionListeners (geometric hit test)
             if (patch.id === state.hoverPatchId) path.classList.add('cable-hover');
             if (TUT.hintPatches.has(patch.id)) path.classList.add('cable-hint');
 
             svg.appendChild(path);
         });
 
-        // Renderizza Cavo in Trascinamento D&D
+        // Render the cable being dragged (D&D)
         if (state.dragCable) {
             const p1 = state.dragCable.startPos;
             const p2 = state.dragCable.currentPos;
@@ -1240,9 +1262,9 @@ document.addEventListener('DOMContentLoaded', () => {
     function setupInteractionListeners() {
         const rack = document.getElementById('rack-viewport');
 
-        // --- INTERAZIONE JACKS (PULL CABLE) ---
-        // Con il touch il puntatore resta "catturato" dall'elemento di partenza, quindi al rilascio
-        // e.target non è il jack sotto il dito: si risale al jack con elementsFromPoint.
+        // --- JACK INTERACTION (PULL CABLE) ---
+        // With touch the pointer stays "captured" by the starting element, so on release
+        // e.target is not the jack under the finger: the jack is found with elementsFromPoint.
         function jackFromPoint(x, y) {
             const stack = document.elementsFromPoint(x, y);
             for (const el of stack) {
@@ -1252,7 +1274,7 @@ document.addEventListener('DOMContentLoaded', () => {
             return null;
         }
 
-        // Evidenzia i jack a cui il cavo in trascinamento può collegarsi (in qualunque direzione)
+        // Highlights the jacks the dragged cable can connect to (in either direction)
         function markCompatibleJacks(srcModuleId, srcJackId, on) {
             document.querySelectorAll('.jack.jack-compatible').forEach(el => el.classList.remove('jack-compatible'));
             if (!on) return;
@@ -1268,7 +1290,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         function flashRejectedJack(jackEl) {
             jackEl.classList.remove('jack-rejected');
-            void jackEl.offsetWidth; // riavvia l'animazione
+            void jackEl.offsetWidth; // restart the animation
             jackEl.classList.add('jack-rejected');
             setTimeout(() => jackEl.classList.remove('jack-rejected'), 500);
         }
@@ -1306,8 +1328,8 @@ document.addEventListener('DOMContentLoaded', () => {
         function onCablePointerMove(e) {
             if (!state.dragCable) return;
 
-            // Soglia di 4 px: un semplice click (o il doppio click su un cavo vicino al jack)
-            // non deve avviare il trascinamento né rigenerare gli elementi SVG
+            // 4 px threshold: a plain click (or a double-click on a cable near the jack)
+            // must not start the drag nor regenerate the SVG elements
             if (!state.dragCable.moved) {
                 const d = Math.hypot(e.clientX - state.dragCable.startClient.x, e.clientY - state.dragCable.startClient.y);
                 if (d < 4) return;
@@ -1362,11 +1384,11 @@ document.addEventListener('DOMContentLoaded', () => {
             endCableDrag();
         }
 
-        // --- INTERAZIONE CAVI: HOVER E RIMOZIONE ---
-        // I cavi hanno pointer-events: none, così non bloccano manopole, select e jack su cui passano.
-        // Evidenziazione e rimozione (doppio click) si basano su findCableAt, che misura la distanza
-        // dal cavo. Sui controlli (jack, manopole, select) il doppio click mantiene il suo significato
-        // (es. reset della manopola) e non rimuove cavi.
+        // --- CABLE INTERACTION: HOVER AND REMOVAL ---
+        // Cables have pointer-events: none, so they do not block the knobs, selects and jacks they pass over.
+        // Highlighting and removal (double-click) rely on findCableAt, which measures the distance
+        // from the cable. On controls (jacks, knobs, selects) double-click keeps its meaning
+        // (e.g. knob reset) and does not remove cables.
         const CONTROL_SELECTOR = '.jack, .knob-container, select';
         state.hoverPatchId = null;
         let hoverFrame = 0;
@@ -1402,8 +1424,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // --- SPOSTAMENTO MODULI: si trascina dalla barra del titolo e si rilascia su uno slot ---
-        // Slot libero: il modulo vi si sposta. Slot occupato: i due moduli si scambiano di posto.
+        // --- MOVING MODULES: drag by the title bar and release on a slot ---
+        // Empty slot: the module moves there. Occupied slot: the two modules swap places.
         rack.addEventListener('pointerdown', (e) => {
             if (e.button !== 0) return;
             const header = e.target.closest('.module-header');
@@ -1472,7 +1494,7 @@ document.addEventListener('DOMContentLoaded', () => {
         kbContainer.innerHTML = '';
 
         const notes = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-        const totalKeys = 24; // 2 Ottave completi
+        const totalKeys = 24; // 2 full octaves
 
         let whiteKeyCount = 0;
 
@@ -1489,13 +1511,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 whiteKeyCount++;
             } else {
                 keyEl.className = 'key-black';
-                // Il tasto nero è centrato sul confine tra il bianco precedente e il successivo:
-                // whiteKeyCount = bianchi già creati, quindi il confine sta a whiteKeyCount/14 della larghezza.
-                // Il centraggio orizzontale (translateX(-50%)) è in style.css.
+                // The black key is centred on the boundary between the preceding and the following white key:
+                // whiteKeyCount = white keys already created, so the boundary is at whiteKeyCount/14 of the width.
+                // The horizontal centring (translateX(-50%)) is in style.css.
                 keyEl.style.left = `${whiteKeyCount * (100 / 14)}%`;
             }
 
-            // Mouse / Touch Eventi Tastiera
+            // Mouse / touch keyboard events
             keyEl.addEventListener('pointerdown', (e) => {
                 e.preventDefault();
                 initAudioContext();
@@ -1509,9 +1531,9 @@ document.addEventListener('DOMContentLoaded', () => {
             kbContainer.appendChild(keyEl);
         }
 
-        // --- Tastiera Fisica PC ---
-        // Tasti fisici premuti e accettati come note: il keyup viene elaborato solo per questi,
-        // così un keyup di un tasto ignorato (select a fuoco) non rilascia note tenute con il mouse.
+        // --- Physical PC keyboard ---
+        // Physical keys pressed and accepted as notes: keyup is processed only for these,
+        // so a keyup of an ignored key (focused select) does not release notes held with the mouse.
         const heldPhysicalKeys = new Set();
 
         function isTypingTarget(target) {
@@ -1520,11 +1542,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
         window.addEventListener('keydown', (e) => {
             if (e.repeat || !state.isStarted) return;
-            if (e.ctrlKey || e.metaKey || e.altKey) return; // non intercettare le scorciatoie del browser
-            if (isTypingTarget(e.target)) return;           // select/input a fuoco: type-ahead nativo, nessuna nota
+            if (e.ctrlKey || e.metaKey || e.altKey) return; // do not intercept browser shortcuts
+            if (isTypingTarget(e.target)) return;           // focused select/input: native type-ahead, no note
             const code = e.code;
             if (KEYMAP[code] !== undefined) {
-                e.preventDefault(); // evita, ad esempio, la ricerca rapida di Firefox con ' o /
+                e.preventDefault(); // avoids, for example, Firefox quick find with ' or /
                 heldPhysicalKeys.add(code);
                 initAudioContext();
                 triggerNoteOn(KEYMAP[code]);
@@ -1540,20 +1562,20 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
 
-        // Dopo una scelta in un <select> il focus viene rilasciato, così la tastiera fisica
-        // torna subito a suonare le note senza ulteriori click
+        // After a choice in a <select> the focus is released, so the physical keyboard
+        // plays notes again at once without further clicks
         document.addEventListener('change', (e) => {
             if (e.target && e.target.tagName === 'SELECT') e.target.blur();
         });
 
-        // Ottave
+        // Octaves
         document.getElementById('btn-octave-down').addEventListener('click', () => {
             state.octaveOffset = Math.max(-2, state.octaveOffset - 1);
-            document.getElementById('octave-display').innerText = `OTTAVA: ${4 + state.octaveOffset}`;
+            document.getElementById('octave-display').innerText = `OCTAVE: ${4 + state.octaveOffset}`;
         });
         document.getElementById('btn-octave-up').addEventListener('click', () => {
             state.octaveOffset = Math.min(2, state.octaveOffset + 1);
-            document.getElementById('octave-display').innerText = `OTTAVA: ${4 + state.octaveOffset}`;
+            document.getElementById('octave-display').innerText = `OCTAVE: ${4 + state.octaveOffset}`;
         });
     }
 
@@ -1573,7 +1595,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function triggerNoteOff(noteIndex) {
         const wasActive = state.activeNotes.delete(noteIndex);
         highlightKey(noteIndex, false);
-        if (!wasActive) return; // rilascio di una nota non premuta (es. pointerleave): niente da fare
+        if (!wasActive) return; // release of a note that is not held (e.g. pointerleave): nothing to do
 
         if (state.activeNotes.size === 0) {
             const kbdModule = state.modules['kbd1'];
@@ -1581,7 +1603,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 kbdModule.stopNote();
             }
         } else {
-            // Restano note tenute: il pitch torna all'ultima premuta tra queste, senza nuovo gate (legato)
+            // Held notes remain: the pitch returns to the last pressed among them, without a new gate (legato)
             const kbdModule = state.modules['kbd1'];
             const lastHeld = Array.from(state.activeNotes).pop();
             if (kbdModule) kbdModule.setPitch(lastHeld + state.octaveOffset * 12);
@@ -1601,18 +1623,18 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==========================================================================
 
     function clearAllPatches() {
-        // Disconnetti tutti i cavi
+        // Disconnect all cables
         [...state.patches].forEach(p => disconnectPatch(p.id));
     }
 
-    // Riporta tutte le manopole e i selettori ai valori iniziali
+    // Resets all knobs and selects to their initial values
     function resetAllControls() {
         Object.values(state.modules).forEach(m => m.resetControls());
     }
 
     function loadPreset(name) {
         clearAllPatches();
-        resetAllControls(); // ogni preset parte dai valori iniziali, così INIT è un vero reset
+        resetAllControls(); // every preset starts from the initial values, so INIT is a true reset
 
         if (name === 'basic') {
             // BASIC SYNTH (Keyboard -> VCO -> VCF -> VCA -> OUT & ADSR -> VCA CV)
@@ -1638,14 +1660,14 @@ document.addEventListener('DOMContentLoaded', () => {
             connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
             connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
             connectPatch('lfo1', 'out', 'vco1', 'cvMod');
-            state.modules['lfo1'].setControl('RATE (HZ)', 5.5); // velocità tipica di un vibrato
+            state.modules['lfo1'].setControl('RATE (HZ)', 5.5); // typical vibrato speed
             connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
             connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
             connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
             connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
         }
         else if (name === 'dual-vco') {
-            // DUAL VCO: due oscillatori con detune su VCO 2
+            // DUAL VCO: two oscillators with detune on VCO 2
             connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
             connectPatch('kbd1', 'pitchOut', 'vco2', 'cvPitch');
             connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
@@ -1675,7 +1697,7 @@ document.addEventListener('DOMContentLoaded', () => {
             state.modules['adsr2'].setControl('RELEASE', 0.3);
         }
         else if (name === 'noise-delay') {
-            // NOISE + DELAY: rumore filtrato passa-banda, percussivo, con eco
+            // NOISE + DELAY: band-pass filtered noise, percussive, with echo
             connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
             connectPatch('noise1', 'out', 'vcf1', 'audioIn');
             connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
@@ -1693,10 +1715,10 @@ document.addEventListener('DOMContentLoaded', () => {
             state.modules['dly1'].setControl('FEEDBACK', 0.5);
             state.modules['dly1'].setControl('MIX', 0.4);
         }
-        // INIT = nessun cavo collegato
+        // INIT = no cables connected
     }
 
-    // Griglia di slot del rack: 7 colonne x 2 file (14 slot, 12 moduli)
+    // Rack slot grid: 7 columns x 2 rows (14 slots, 12 modules)
     const SLOTS = { cols: 7, rows: 2, x0: 15, pitchX: 170, y0: 15, pitchY: 290 };
 
     function slotPosition(i) {
@@ -1706,7 +1728,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
     }
 
-    // Slot il cui centro è più vicino al punto (cx, cy)
+    // Slot whose centre is nearest to the point (cx, cy)
     function nearestSlot(cx, cy, panel) {
         let best = 0, bestD = Infinity;
         for (let i = 0; i < SLOTS.cols * SLOTS.rows; i++) {
@@ -1726,7 +1748,7 @@ document.addEventListener('DOMContentLoaded', () => {
         m.element.style.top = `${pos.y}px`;
     }
 
-    // Sposta un modulo nello slot indicato; se occupato, scambia i due moduli
+    // Moves a module to the given slot; if occupied, swaps the two modules
     function moveToSlot(moduleId, target) {
         const from = state.slots.indexOf(moduleId);
         const other = state.slots[target];
@@ -1735,13 +1757,14 @@ document.addEventListener('DOMContentLoaded', () => {
         state.slots[from] = other;
         applySlot(moduleId, target);
         if (other) applySlot(other, from);
+        scheduleAutosave();
     }
 
     function buildSynthRack() {
         const container = document.getElementById('modules-rack');
         container.innerHTML = '';
 
-        // Due file: la prima segue il percorso del segnale audio, la seconda raccoglie controllo e modulazione
+        // Two rows: the first follows the audio signal path, the second collects control and modulation
         const layout = ['vco1', 'vco2', 'noise1', 'vcf1', 'vca1', 'dly1', 'out1',
                         'kbd1', 'adsr1', 'adsr2', 'lfo1', 'att1', null, null];
         state.slots = layout.slice();
@@ -1772,11 +1795,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ==========================================================================
-    // 8b. TUTORIAL INTEGRATO
+    // 8b. INTEGRATED TUTORIAL
     // ==========================================================================
-    // Lezioni guidate: i passi "patch" si completano da soli quando i cavi richiesti sono collegati
-    // (e quelli da togliere sono scollegati); "Collega per me" esegue il passo.
-    // Le specifiche dei cavi sono [moduloUscita, jackUscita, moduloIngresso, jackIngresso].
+    // Guided lessons: "patch" steps complete by themselves when the required cables are connected
+    // (and the ones to remove are disconnected); "Connect for me" performs the step.
+    // Cable specs are [outputModule, outputJack, inputModule, inputJack].
 
     const C_PITCH_VCO1 = ['kbd1', 'pitchOut', 'vco1', 'cvPitch'];
     const C_VCO_OUT = ['vco1', 'audioOut', 'out1', 'audioIn'];
@@ -1789,177 +1812,177 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const TUTORIAL_LESSONS = [
         {
-            title: 'Concetti di base',
-            summary: 'Cavi, tipi di segnale, catena tipica. Solo lettura.',
+            title: 'Basic concepts',
+            summary: 'Cables, signal types, the typical chain. Read-only.',
             reset: false,
             steps: [
-                { title: 'Nessun cavo, nessun suono', text:
-                    `<p>I moduli sono indipendenti: ognuno produce o elabora un segnale, ma lo passa a un altro solo se è collegato con un cavo. All'avvio, nel preset INIT, non c'è nessun cavo e il synth è muto.</p>
-                     <p>Un cavo va da un'<b>uscita</b> a un <b>ingresso</b>: trascina da un jack all'altro (se parti dall'ingresso il cavo viene orientato da solo). <b>Doppio clic</b> su un cavo per eliminarlo.</p>` },
-                { title: 'Tre tipi di segnale', text:
-                    `<p>Il colore del cavo indica il tipo di segnale. Si possono collegare solo jack dello stesso tipo.</p>
+                { title: 'No cable, no sound', text:
+                    `<p>Modules are independent: each one produces or processes a signal, but it reaches another module only if a cable connects them. At startup, with the INIT preset, there are no cables and the synth is silent.</p>
+                     <p>A cable goes from an <b>output</b> to an <b>input</b>: drag from one jack to the other (if you start from the input, the cable is oriented automatically). <b>Double-click</b> a cable to delete it.</p>` },
+                { title: 'Three kinds of signal', text:
+                    `<p>The cable colour shows the signal type. Only jacks of the same type can be connected.</p>
                      <ul>
-                       <li><b class="t-audio">Rosso, AUDIO</b>: il suono vero e proprio.</li>
-                       <li><b class="t-cv">Giallo, CV</b> (control voltage): un valore che varia nel tempo e comanda un parametro, per esempio l'altezza, il cutoff del filtro o il volume.</li>
-                       <li><b class="t-gate">Verde, GATE</b>: acceso finché un tasto è premuto, spento al rilascio.</li>
+                       <li><b class="t-audio">Red, AUDIO</b>: the sound itself.</li>
+                       <li><b class="t-cv">Yellow, CV</b> (control voltage): a value that changes over time and drives a parameter, such as pitch, filter cutoff or volume.</li>
+                       <li><b class="t-gate">Green, GATE</b>: on while a key is held, off when it is released.</li>
                      </ul>` },
-                { title: 'La catena tipica', text:
-                    `<p><b>VCO</b> (genera il suono) → <b>VCF</b> (ne cambia il timbro) → <b>VCA</b> (ne regola il volume) → <b>OUTPUT</b>.</p>
-                     <p>KEYBOARD manda il <b>pitch</b> al VCO e il <b>gate</b> all'ADSR. L'ADSR produce un CV che sale e scende a ogni nota e, collegato al VCA, apre e chiude il suono.</p>
-                     <p>Le lezioni successive costruiscono questa catena un pezzo alla volta.</p>` },
-                { title: 'Aiuti visivi', text:
-                    `<p>Durante il trascinamento di un cavo i jack compatibili si evidenziano in oro; un collegamento rifiutato fa lampeggiare il jack in rosso.</p>
-                     <p>Nelle lezioni i jack da collegare pulsano in oro e i moduli da regolare sono evidenziati.</p>` }
+                { title: 'The typical chain', text:
+                    `<p><b>VCO</b> (generates the sound) → <b>VCF</b> (shapes its timbre) → <b>VCA</b> (controls its volume) → <b>OUTPUT</b>.</p>
+                     <p>KEYBOARD sends <b>pitch</b> to the VCO and <b>gate</b> to the ADSR. The ADSR produces a CV that rises and falls on every note and, connected to the VCA, opens and closes the sound.</p>
+                     <p>The following lessons build this chain one piece at a time.</p>` },
+                { title: 'Visual aids', text:
+                    `<p>While you drag a cable, compatible jacks are highlighted in gold; a rejected connection makes the jack flash red.</p>
+                     <p>In the lessons, the jacks to connect pulse in gold and the modules to adjust are outlined.</p>` }
             ]
         },
         {
-            title: 'Primo suono',
-            summary: 'Un VCO collegato all\'uscita.',
+            title: 'First sound',
+            summary: 'One VCO connected to the output.',
             base: [],
             steps: [
                 { title: 'VCO → OUTPUT', focus: ['vco1', 'out1'], need: [C_VCO_OUT], text:
-                    `<p>Il VCO 1 genera un'onda ma non è collegato a nulla. Collega <b>AUDIO OUT</b> del VCO 1 ad <b>AUDIO IN</b> di OUTPUT (cavo rosso).</p>`,
-                  done: `<p>Il suono è continuo: il VCO oscilla sempre e nessun modulo lo interrompe. Questo è normale; viene risolto nella lezione 4.</p>` },
-                { title: 'Timbro e livello', focus: ['vco1', 'out1'], text:
-                    `<p>Cambia <b>WAVEFORM</b> (SAW, SQUARE, TRI, SINE) e <b>OCTAVE</b> del VCO 1. Con <b>VOLUME</b> di OUTPUT regoli il livello; il LED <b>SIGNAL</b> si accende quando c'è segnale.</p>` }
+                    `<p>VCO 1 generates a waveform but is not connected to anything. Connect the <b>AUDIO OUT</b> of VCO 1 to the <b>AUDIO IN</b> of OUTPUT (red cable).</p>`,
+                  done: `<p>The sound is continuous: the VCO always oscillates and nothing interrupts it. This is expected; it is solved in lesson 4.</p>` },
+                { title: 'Timbre and level', focus: ['vco1', 'out1'], text:
+                    `<p>Change <b>WAVEFORM</b> (SAW, SQUARE, TRI, SINE) and <b>OCTAVE</b> on VCO 1. <b>VOLUME</b> on OUTPUT sets the level; the <b>SIGNAL</b> LED lights up when a signal is present.</p>` }
             ]
         },
         {
-            title: 'Suonare con la tastiera',
-            summary: 'Il CV di pitch.',
+            title: 'Playing with the keyboard',
+            summary: 'The pitch CV.',
             base: [C_VCO_OUT],
             steps: [
                 { title: 'Pitch CV', focus: ['kbd1', 'vco1'], need: [C_PITCH_VCO1], text:
-                    `<p>Il VCO suona a un'altezza fissa finché non riceve un CV di pitch. Collega <b>PITCH CV</b> di KEYBOARD a <b>PITCH CV</b> del VCO 1 (cavo giallo).</p>` },
-                { title: 'Prova le note', play: true, text:
-                    `<p>Premi i tasti virtuali o quelli del computer (A W S E D F …). L'altezza segue la tastiera.</p>
-                     <p>Il suono però non si interrompe quando rilasci il tasto: servono un gate e un inviluppo (lezione 4).</p>` },
-                { title: 'Scala 1 V/ottava', focus: ['vco1'], text:
-                    `<p>Il pitch usa la scala 1 V/ottava: un'unità di CV equivale a un'ottava, quindi ogni semitono vale 1/12. <b>DETUNE</b> sposta l'accordatura fino a ±50 cent; <b>OCTAVE</b> di ottave intere.</p>` }
+                    `<p>The VCO plays at a fixed pitch until it receives a pitch CV. Connect the <b>PITCH CV</b> of KEYBOARD to the <b>PITCH CV</b> of VCO 1 (yellow cable).</p>` },
+                { title: 'Try some notes', play: true, text:
+                    `<p>Press the virtual keys or the computer keys (A W S E D F …). The pitch follows the keyboard.</p>
+                     <p>The sound does not stop when you release the key, though: that needs a gate and an envelope (lesson 4).</p>` },
+                { title: '1 V/octave scale', focus: ['vco1'], text:
+                    `<p>Pitch uses the 1 V/octave scale: one unit of CV is one octave, so each semitone is 1/12. <b>DETUNE</b> shifts the tuning by up to ±50 cents; <b>OCTAVE</b> by whole octaves.</p>` }
             ]
         },
         {
-            title: 'Il filtro',
-            summary: 'Inserire il VCF nella catena.',
+            title: 'The filter',
+            summary: 'Putting the VCF in the chain.',
             base: [C_PITCH_VCO1, C_VCO_OUT],
             steps: [
                 { title: 'VCO → VCF → OUTPUT', focus: ['vcf1'], need: [C_VCO_VCF, C_VCF_OUT], forbid: [C_VCO_OUT], text:
-                    `<p>Inserisci il filtro tra VCO e OUTPUT: <b>VCO → VCF → OUTPUT</b>.</p>
-                     <p>Il cavo diretto VCO → OUTPUT va <b>eliminato</b> (doppio clic sul cavo, evidenziato tratteggiato). Se resta, il segnale non filtrato continua a passare in parallelo e il filtro si sente poco.</p>` },
-                { title: 'Cutoff e resonance', focus: ['vcf1'], text:
-                    `<p><b>CUTOFF</b>: con TYPE = LOWPASS, le frequenze sopra questo valore vengono attenuate; abbassalo e il suono si scurisce. <b>RESONANCE</b> enfatizza la zona intorno al cutoff. Con <b>TYPE</b> puoi scegliere HIGHPASS o BANDPASS.</p>` }
+                    `<p>Insert the filter between the VCO and OUTPUT: <b>VCO → VCF → OUTPUT</b>.</p>
+                     <p>The direct VCO → OUTPUT cable must be <b>removed</b> (double-click the cable, shown dashed). If it stays, the unfiltered signal keeps flowing in parallel and the filter is barely audible.</p>` },
+                { title: 'Cutoff and resonance', focus: ['vcf1'], text:
+                    `<p><b>CUTOFF</b>: with TYPE = LOWPASS, frequencies above this value are attenuated; lower it and the sound gets darker. <b>RESONANCE</b> emphasises the region around the cutoff. <b>TYPE</b> also offers HIGHPASS and BANDPASS.</p>` }
             ]
         },
         {
-            title: 'Inviluppo e VCA',
-            summary: 'Far iniziare e finire il suono a ogni nota.',
+            title: 'Envelope and VCA',
+            summary: 'Making the sound start and end with each note.',
             base: [C_PITCH_VCO1, C_VCO_VCF, C_VCF_OUT],
             steps: [
-                { title: 'Inserire il VCA', focus: ['vca1'], need: [C_VCF_VCA, C_VCA_OUT], forbid: [C_VCF_OUT], text:
-                    `<p>Inserisci il VCA tra VCF e OUTPUT ed elimina il cavo diretto VCF → OUTPUT.</p>`,
-                  done: `<p>Ora il suono è sparito: il VCA ha <b>INITIAL GAIN</b> a 0 e resta chiuso finché non riceve un CV.</p>` },
+                { title: 'Inserting the VCA', focus: ['vca1'], need: [C_VCF_VCA, C_VCA_OUT], forbid: [C_VCF_OUT], text:
+                    `<p>Insert the VCA between the VCF and OUTPUT and remove the direct VCF → OUTPUT cable.</p>`,
+                  done: `<p>The sound is now gone: the VCA has <b>INITIAL GAIN</b> at 0 and stays closed until it receives a CV.</p>` },
                 { title: 'Gate → ADSR → VCA', focus: ['adsr1', 'vca1'], need: [C_GATE_ADSR1, C_ENV_VCA], text:
-                    `<p>Il <b class="t-gate">gate</b> segnala quando un tasto è premuto. L'ADSR lo trasforma in un <b class="t-cv">CV</b> che sale (ATTACK), scende (DECAY), resta a un livello (SUSTAIN) e torna a zero al rilascio (RELEASE).</p>
-                     <p>Collega <b>GATE OUT</b> di KEYBOARD a <b>GATE IN</b> di ADSR 1, poi <b>ENV OUT</b> di ADSR 1 a <b>CV IN</b> del VCA.</p>` },
-                { title: 'Suona', play: true, text:
-                    `<p>Premi un tasto: il suono ha ora un inizio e una fine. Questo è il patch del preset BASIC SYNTH.</p>` },
-                { title: 'Forma dell\'inviluppo', focus: ['adsr1'], text:
-                    `<p>Prova <b>ATTACK</b> = 1 s (il suono entra piano) e <b>RELEASE</b> = 2 s (la coda dopo il rilascio). <b>SUSTAIN</b> è il livello mantenuto a tasto premuto; <b>DECAY</b> è il tempo per arrivarci dal picco.</p>` }
+                    `<p>The <b class="t-gate">gate</b> signals when a key is held. The ADSR turns it into a <b class="t-cv">CV</b> that rises (ATTACK), falls (DECAY), stays at a level (SUSTAIN) and returns to zero on release (RELEASE).</p>
+                     <p>Connect <b>GATE OUT</b> of KEYBOARD to <b>GATE IN</b> of ADSR 1, then <b>ENV OUT</b> of ADSR 1 to <b>CV IN</b> of the VCA.</p>` },
+                { title: 'Play', play: true, text:
+                    `<p>Press a key: the sound now has a beginning and an end. This is the patch of the BASIC SYNTH preset.</p>` },
+                { title: 'Envelope shape', focus: ['adsr1'], text:
+                    `<p>Try <b>ATTACK</b> = 1 s (the sound fades in) and <b>RELEASE</b> = 2 s (the tail after release). <b>SUSTAIN</b> is the level held while the key is down; <b>DECAY</b> is the time to reach it from the peak.</p>` }
             ]
         },
         {
-            title: 'LFO: vibrato e wah',
-            summary: 'Modulare altezza e filtro con un oscillatore lento.',
+            title: 'LFO: vibrato and wah',
+            summary: 'Modulating pitch and filter with a slow oscillator.',
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
             steps: [
                 { title: 'Vibrato', focus: ['lfo1', 'vco1'], need: [['lfo1', 'out', 'vco1', 'cvMod']], text:
-                    `<p>L'LFO è un oscillatore lento (<b>RATE</b> in Hz) usato come CV. Collega <b>LFO OUT</b> a <b>MOD CV</b> del VCO 1: l'altezza oscilla, cioè vibrato.</p>` },
-                { title: 'Regolazione', focus: ['lfo1', 'vco1'], play: true, text:
-                    `<p>Suona una nota. Un vibrato naturale sta intorno a <b>RATE</b> 5–6 Hz. L'ampiezza dipende da <b>AMOUNT</b> dell'LFO e da <b>MOD DEPTH (CENT)</b> del VCO.</p>` },
-                { title: 'Wah sul filtro', focus: ['vcf1'], need: [['lfo1', 'out', 'vcf1', 'cvCutoff']], text:
-                    `<p>Un'uscita può alimentare più ingressi. Collega <b>LFO OUT</b> anche a <b>CUTOFF CV</b> del VCF: il cutoff oscilla (effetto wah). Per un effetto evidente abbassa il <b>CUTOFF</b> del VCF.</p>` }
+                    `<p>The LFO is a slow oscillator (<b>RATE</b> in Hz) used as a CV. Connect <b>LFO OUT</b> to <b>MOD CV</b> of VCO 1: the pitch oscillates, which is vibrato.</p>` },
+                { title: 'Adjusting it', focus: ['lfo1', 'vco1'], play: true, text:
+                    `<p>Play a note. A natural vibrato sits around <b>RATE</b> 5–6 Hz. The depth depends on the LFO <b>AMOUNT</b> and on the VCO <b>MOD DEPTH (CENT)</b>.</p>` },
+                { title: 'Wah on the filter', focus: ['vcf1'], need: [['lfo1', 'out', 'vcf1', 'cvCutoff']], text:
+                    `<p>One output can feed several inputs. Connect <b>LFO OUT</b> also to <b>CUTOFF CV</b> of the VCF: the cutoff oscillates (wah effect). For a clear effect, lower the VCF <b>CUTOFF</b>.</p>` }
             ]
         },
         {
-            title: 'Inviluppo sul filtro',
-            summary: 'Un secondo ADSR e ATT/OFFSET sul cutoff.',
+            title: 'Envelope on the filter',
+            summary: 'A second ADSR and ATT/OFFSET on the cutoff.',
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
             steps: [
-                { title: 'Gate al secondo ADSR', focus: ['adsr2'], need: [['kbd1', 'gateOut', 'adsr2', 'gateIn']], text:
-                    `<p>Lo stesso gate può comandare più inviluppi. Collega <b>GATE OUT</b> di KEYBOARD anche a <b>GATE IN</b> di ADSR 2.</p>` },
+                { title: 'Gate to the second ADSR', focus: ['adsr2'], need: [['kbd1', 'gateOut', 'adsr2', 'gateIn']], text:
+                    `<p>The same gate can drive several envelopes. Connect <b>GATE OUT</b> of KEYBOARD also to <b>GATE IN</b> of ADSR 2.</p>` },
                 { title: 'ADSR 2 → ATT/OFFSET → CUTOFF', focus: ['att1', 'vcf1'],
                   need: [['adsr2', 'envOut', 'att1', 'inA'], ['att1', 'outA', 'vcf1', 'cvCutoff']], text:
-                    `<p>Collega <b>ENV OUT</b> di ADSR 2 a <b>IN A</b> di ATT/OFFSET e <b>OUT A</b> a <b>CUTOFF CV</b> del VCF.</p>
-                     <p>ATT/OFFSET scala un CV: <b>LEVEL A</b> ne regola l'ampiezza (anche negativa, per invertirlo), <b>OFFSET A</b> aggiunge un valore fisso. L'ingresso CUTOFF del VCF reagisce a 2 ottave per unità di CV.</p>` },
-                { title: 'Regola', focus: ['vcf1', 'adsr2'], play: true, text:
-                    `<p>Prova <b>CUTOFF</b> ≈ 280, <b>RESONANCE</b> ≈ 6; su ADSR 2: ATTACK 0.01, DECAY 0.35, SUSTAIN 0.15, RELEASE 0.3. A ogni nota il filtro si apre e poi si richiude. È il preset FILTER ENVELOPE.</p>` }
+                    `<p>Connect <b>ENV OUT</b> of ADSR 2 to <b>IN A</b> of ATT/OFFSET, and <b>OUT A</b> to <b>CUTOFF CV</b> of the VCF.</p>
+                     <p>ATT/OFFSET scales a CV: <b>LEVEL A</b> sets its amount (also negative, to invert it), <b>OFFSET A</b> adds a fixed value. The VCF CUTOFF input responds at 2 octaves per unit of CV.</p>` },
+                { title: 'Adjust', focus: ['vcf1', 'adsr2'], play: true, text:
+                    `<p>Try <b>CUTOFF</b> ≈ 280 and <b>RESONANCE</b> ≈ 6; on ADSR 2: ATTACK 0.01, DECAY 0.35, SUSTAIN 0.15, RELEASE 0.3. On every note the filter opens and then closes again. This is the FILTER ENVELOPE preset.</p>` }
             ]
         },
         {
-            title: 'Due oscillatori e delay',
-            summary: 'Sommare sorgenti, aggiungere un effetto.',
+            title: 'Two oscillators and delay',
+            summary: 'Summing sources, adding an effect.',
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
             steps: [
                 { title: 'VCO 2', focus: ['vco2'], need: [['kbd1', 'pitchOut', 'vco2', 'cvPitch'], ['vco2', 'audioOut', 'vcf1', 'audioIn']], text:
-                    `<p>Collega <b>PITCH CV</b> di KEYBOARD a <b>PITCH CV</b> del VCO 2 e <b>AUDIO OUT</b> del VCO 2 ad <b>AUDIO IN</b> del VCF. Più cavi sullo stesso ingresso si <b>sommano</b>.</p>
-                     <p>Con <b>DETUNE</b> del VCO 2 a pochi cent il suono si ispessisce (preset DUAL VCO).</p>` },
+                    `<p>Connect the <b>PITCH CV</b> of KEYBOARD to the <b>PITCH CV</b> of VCO 2, and the <b>AUDIO OUT</b> of VCO 2 to the <b>AUDIO IN</b> of the VCF. Several cables on the same input are <b>summed</b>.</p>
+                     <p>With <b>DETUNE</b> on VCO 2 set to a few cents the sound thickens (DUAL VCO preset).</p>` },
                 { title: 'Delay', focus: ['dly1'], need: [['vca1', 'audioOut', 'dly1', 'audioIn'], ['dly1', 'audioOut', 'out1', 'audioIn']], forbid: [C_VCA_OUT], text:
-                    `<p>Un effetto si inserisce nella catena audio: <b>VCA → DELAY → OUTPUT</b>. Collega i due cavi ed elimina quello diretto VCA → OUTPUT.</p>
-                     <p><b>TIME</b>: distanza tra le ripetizioni; <b>FEEDBACK</b>: quante ripetizioni; <b>MIX</b>: bilanciamento tra suono diretto e ritardato.</p>` },
-                { title: 'Rumore', focus: ['noise1'], text:
-                    `<p>NOISE è una sorgente audio senza altezza (bianco o rosa): al posto del VCO serve per percussioni e fruscii. Esempio completo: carica il preset <b>NOISE + DELAY</b> dal menu e segui i cavi.</p>` }
+                    `<p>An effect goes into the audio chain: <b>VCA → DELAY → OUTPUT</b>. Connect the two cables and remove the direct VCA → OUTPUT one.</p>
+                     <p><b>TIME</b>: spacing between repeats; <b>FEEDBACK</b>: how many repeats; <b>MIX</b>: balance between the direct and the delayed sound.</p>` },
+                { title: 'Noise', focus: ['noise1'], text:
+                    `<p>NOISE is an audio source without pitch (white or pink): used in place of the VCO it gives percussion and hiss. For a complete example, load the <b>NOISE + DELAY</b> preset from the menu and follow the cables.</p>` }
             ]
         },
         {
-            title: 'Guida ai moduli',
-            summary: 'Riferimento rapido. Solo lettura.',
+            title: 'Module guide',
+            summary: 'Quick reference. Read-only.',
             reset: false,
             steps: [
-                { title: 'Sorgenti', text:
+                { title: 'Sources', text:
                     `<ul>
-                       <li><b>VCO 1, VCO 2</b>: oscillatori (SAW, SQUARE, TRI, SINE). Ingressi: PITCH CV, MOD CV (vibrato).</li>
-                       <li><b>NOISE</b>: rumore bianco o rosa.</li>
-                       <li><b>KEYBOARD</b>: invia PITCH CV e GATE in base ai tasti.</li>
+                       <li><b>VCO 1, VCO 2</b>: oscillators (SAW, SQUARE, TRI, SINE). Inputs: PITCH CV, MOD CV (vibrato).</li>
+                       <li><b>NOISE</b>: white or pink noise.</li>
+                       <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys.</li>
                      </ul>` },
-                { title: 'Controllo', text:
+                { title: 'Control', text:
                     `<ul>
-                       <li><b>ADSR 1, ADSR 2</b>: da un gate producono un CV a inviluppo.</li>
-                       <li><b>LFO</b>: CV periodico lento.</li>
-                       <li><b>ATT/OFFSET</b>: due canali che scalano, invertono o spostano un CV.</li>
+                       <li><b>ADSR 1, ADSR 2</b>: turn a gate into an envelope CV.</li>
+                       <li><b>LFO</b>: slow periodic CV.</li>
+                       <li><b>ATT/OFFSET</b>: two channels that scale, invert or shift a CV.</li>
                      </ul>` },
-                { title: 'Elaborazione e uscita', text:
+                { title: 'Processing and output', text:
                     `<ul>
-                       <li><b>VCF</b>: filtro (LOWPASS, HIGHPASS, BANDPASS), con CUTOFF CV.</li>
-                       <li><b>VCA</b>: volume = INITIAL GAIN + CV × CV AMOUNT, limitato tra 0 e 1.</li>
-                       <li><b>DELAY</b>: eco con TIME, FEEDBACK e MIX.</li>
-                       <li><b>OUTPUT</b>: VOLUME generale e LED SIGNAL.</li>
+                       <li><b>VCF</b>: filter (LOWPASS, HIGHPASS, BANDPASS), with CUTOFF CV.</li>
+                       <li><b>VCA</b>: volume = INITIAL GAIN + CV × CV AMOUNT, limited between 0 and 1.</li>
+                       <li><b>DELAY</b>: echo with TIME, FEEDBACK and MIX.</li>
+                       <li><b>OUTPUT</b>: master VOLUME and SIGNAL LED.</li>
                      </ul>
-                     <p>Le posizioni dei moduli sono scambiabili trascinandoli dalla barra del titolo.</p>` }
+                     <p>Module positions can be swapped by dragging them by the title bar.</p>` }
             ]
         },
         {
-            title: 'Non si sente nulla',
-            summary: 'Controlli da fare, nell\'ordine. Solo lettura.',
+            title: 'No sound?',
+            summary: 'Things to check, in order. Read-only.',
             reset: false,
             steps: [
-                { title: 'Il percorso', text:
+                { title: 'The path', text:
                     `<ol>
-                       <li>Dal VCO (o NOISE) deve esserci una catena ininterrotta di cavi <b class="t-audio">rossi</b> fino ad <b>AUDIO IN di OUTPUT</b>.</li>
-                       <li>Il LED <b>SIGNAL</b> di OUTPUT acceso indica che il segnale arriva; se è spento il problema è a monte.</li>
-                       <li>Controlla <b>VOLUME</b> di OUTPUT e che il synth sia avviato (START SYNTH).</li>
+                       <li>From the VCO (or NOISE) there must be an unbroken chain of <b class="t-audio">red</b> cables up to the <b>AUDIO IN of OUTPUT</b>.</li>
+                       <li>If the <b>SIGNAL</b> LED on OUTPUT is lit, the signal is arriving; if it is off, the problem is upstream.</li>
+                       <li>Check OUTPUT <b>VOLUME</b> and that the synth has been started (START SYNTH).</li>
                      </ol>` },
-                { title: 'VCA e inviluppo', text:
+                { title: 'VCA and envelope', text:
                     `<ol start="4">
-                       <li>Se c'è un VCA, deve ricevere un CV (ENV OUT dell'ADSR → CV IN) oppure avere <b>INITIAL GAIN</b> &gt; 0. Con entrambi a zero resta muto.</li>
-                       <li>L'ADSR si attiva solo se riceve il <b class="t-gate">gate</b>: KEYBOARD GATE OUT → ADSR GATE IN.</li>
-                       <li>Con SUSTAIN a 0 il suono si spegne subito dopo il decay.</li>
+                       <li>If there is a VCA, it must receive a CV (ADSR ENV OUT → CV IN) or have <b>INITIAL GAIN</b> &gt; 0. With both at zero it stays silent.</li>
+                       <li>The ADSR only fires if it receives the <b class="t-gate">gate</b>: KEYBOARD GATE OUT → ADSR GATE IN.</li>
+                       <li>With SUSTAIN at 0 the sound dies right after the decay.</li>
                      </ol>` },
-                { title: 'Filtro e pitch', text:
+                { title: 'Filter and pitch', text:
                     `<ol start="7">
-                       <li>Un <b>CUTOFF</b> molto basso (LOWPASS) o molto alto (HIGHPASS) lascia passare poco o niente.</li>
-                       <li>Se le note non cambiano altezza manca PITCH CV da KEYBOARD al VCO.</li>
-                       <li>Se due cavi arrivano allo stesso ingresso, si sommano: un cavo diretto dimenticato può mascherare un filtro o un VCA.</li>
-                       <li>In caso di dubbio: preset <b>BASIC SYNTH</b> dal menu, poi modifica un pezzo alla volta.</li>
+                       <li>A very low <b>CUTOFF</b> (LOWPASS) or a very high one (HIGHPASS) lets little or nothing through.</li>
+                       <li>If notes do not change pitch, the PITCH CV cable from KEYBOARD to the VCO is missing.</li>
+                       <li>If two cables reach the same input they are summed: a forgotten direct cable can mask a filter or a VCA.</li>
+                       <li>When in doubt: load the <b>BASIC SYNTH</b> preset from the menu, then change one thing at a time.</li>
                      </ol>` }
             ]
         }
@@ -2046,17 +2069,17 @@ document.addEventListener('DOMContentLoaded', () => {
                         <span><b>${l.title}</b><br><small>${l.summary}</small></span>
                     </button>`;
         }).join('');
-        const warn = state.isStarted ? '' : '<p class="t-warn">Premi START SYNTH per usare le lezioni con i cavi.</p>';
-        return `<p class="t-lead">Il synth è modulare: non produce suono finché i moduli non sono collegati con i cavi. Le lezioni costruiscono un patch un pezzo alla volta. I passi con i cavi si completano da soli quando il collegamento è corretto.</p>${warn}<div class="t-lessons">${items}</div>`;
+        const warn = state.isStarted ? '' : '<p class="t-warn">Press START SYNTH to use the lessons that involve cables.</p>';
+        return `<p class="t-lead">This synth is modular: it makes no sound until the modules are connected with cables. The lessons build a patch one piece at a time. Steps that involve cables complete by themselves when the connection is correct.</p>${warn}<div class="t-lessons">${items}</div>`;
     }
 
     function tutorialIntroHtml() {
         const l = TUTORIAL_LESSONS[TUT.lesson];
         const warn = l.reset === false ? '' :
-            '<p class="t-warn">Avviando la lezione il patch attuale viene sostituito e le manopole tornano ai valori iniziali.</p>';
-        return `<div class="t-crumb"><a data-act="menu">← Lezioni</a></div>
+            '<p class="t-warn">Starting the lesson replaces the current patch and resets all knobs to their initial values.</p>';
+        return `<div class="t-crumb"><a data-act="menu">← Lessons</a></div>
                 <h3>${l.title}</h3><p>${l.summary}</p>${warn}
-                <div class="t-nav"><button class="btn btn-primary btn-small" data-act="begin">${l.reset === false ? 'Leggi' : 'Inizia'}</button></div>`;
+                <div class="t-nav"><button class="btn btn-primary btn-small" data-act="begin">${l.reset === false ? 'Read' : 'Start'}</button></div>`;
     }
 
     function tutorialStepHtml() {
@@ -2066,19 +2089,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const last = TUT.step === l.steps.length - 1;
         let reqs = '';
         if (step.need) reqs += step.need.map(c => `<li class="${tutorialHasPatch(c) ? 'ok' : 'todo'}">${tutorialHasPatch(c) ? '✓' : '○'} ${tutorialCableName(c)}</li>`).join('');
-        if (step.forbid) reqs += step.forbid.map(c => `<li class="${tutorialHasPatch(c) ? 'todo' : 'ok'}">${tutorialHasPatch(c) ? '○ eliminare:' : '✓ eliminato:'} ${tutorialCableName(c)}</li>`).join('');
-        if (step.play) reqs += `<li class="${TUT.noteSeen ? 'ok' : 'todo'}">${TUT.noteSeen ? '✓' : '○'} suona una nota</li>`;
-        const status = done && (step.need || step.forbid || step.play) ? `<div class="t-done">✓ Passo completato</div>${step.done || ''}` : '';
+        if (step.forbid) reqs += step.forbid.map(c => `<li class="${tutorialHasPatch(c) ? 'todo' : 'ok'}">${tutorialHasPatch(c) ? '○ remove:' : '✓ removed:'} ${tutorialCableName(c)}</li>`).join('');
+        if (step.play) reqs += `<li class="${TUT.noteSeen ? 'ok' : 'todo'}">${TUT.noteSeen ? '✓' : '○'} play a note</li>`;
+        const status = done && (step.need || step.forbid || step.play) ? `<div class="t-done">✓ Step completed</div>${step.done || ''}` : '';
         const canSolve = (step.need || step.forbid) && !done;
-        return `<div class="t-crumb"><a data-act="menu">← Lezioni</a><span>${TUT.lesson}. ${l.title} · ${TUT.step + 1}/${l.steps.length}</span></div>
+        return `<div class="t-crumb"><a data-act="menu">← Lessons</a><span>${TUT.lesson}. ${l.title} · ${TUT.step + 1}/${l.steps.length}</span></div>
                 <h3>${step.title}</h3>
                 <div class="t-text">${step.text}</div>
                 ${reqs ? `<ul class="t-reqs">${reqs}</ul>` : ''}
                 ${status}
                 <div class="t-nav">
-                    <button class="btn btn-small" data-act="prev"${TUT.step === 0 ? ' disabled' : ''}>Indietro</button>
-                    ${canSolve ? '<button class="btn btn-small" data-act="solve">Collega per me</button>' : ''}
-                    <button class="btn btn-small${done ? ' btn-primary' : ''}" data-act="next">${last ? 'Termina' : 'Avanti'}</button>
+                    <button class="btn btn-small" data-act="prev"${TUT.step === 0 ? ' disabled' : ''}>Back</button>
+                    ${canSolve ? '<button class="btn btn-small" data-act="solve">Connect for me</button>' : ''}
+                    <button class="btn btn-small${done ? ' btn-primary' : ''}" data-act="next">${last ? 'Finish' : 'Next'}</button>
                 </div>`;
     }
 
@@ -2145,12 +2168,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const el = TUT.el;
         const w = el.offsetWidth || 340;
         if (window.innerWidth - chassis.right >= w + 16) {
-            // spazio a lato dello chassis: affiancato
+            // room beside the chassis: dock to its side
             el.style.left = `${Math.round(chassis.right + 12)}px`;
             el.style.top = `${Math.max(10, Math.round(chassis.top))}px`;
         } else {
-            // sovrapposto in basso a destra, ancorato al bordo inferiore: cresce verso l'alto
-            // e lascia libera il più possibile l'area dei moduli
+            // overlay at the bottom right, anchored to the bottom edge: it grows upwards
+            // and keeps the module area as free as possible
             el.style.left = `${Math.max(10, window.innerWidth - w - 14)}px`;
             el.style.top = 'auto';
             el.style.bottom = '14px';
@@ -2177,8 +2200,8 @@ document.addEventListener('DOMContentLoaded', () => {
         panel.className = 'tutorial-panel';
         panel.hidden = true;
         panel.innerHTML = `<div class="tutorial-header"><span class="tutorial-title">TUTORIAL</span>
-            <button class="t-icon" data-act="min" title="Riduci">–</button>
-            <button class="t-icon" data-act="close" title="Chiudi">×</button></div>
+            <button class="t-icon" data-act="min" title="Minimise">–</button>
+            <button class="t-icon" data-act="close" title="Close">×</button></div>
             <div class="tutorial-body"></div>`;
         document.body.appendChild(panel);
         TUT.el = panel;
@@ -2195,7 +2218,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         panel.addEventListener('click', tutorialOnClick);
 
-        // Il pannello si sposta trascinando l'intestazione
+        // The panel is moved by dragging its header
         const header = panel.querySelector('.tutorial-header');
         header.addEventListener('pointerdown', (e) => {
             if (e.target.closest('button')) return;
@@ -2221,6 +2244,308 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ==========================================================================
+    // 8c. PATCH STORAGE (autosave, SAVE / LOAD as a JSON file)
+    // ==========================================================================
+    const PATCH_FORMAT = 'organum-modulare-patch';
+    const PATCH_VERSION = 1;
+    const STORAGE_KEY = 'organum-modulare:autosave';
+    const MAX_CABLES = 200;
+    let autosaveTimer = 0;
+
+    let toastTimer = 0;
+    function showToast(message) {
+        let el = document.getElementById('toast');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'toast';
+            el.className = 'toast';
+            document.body.appendChild(el);
+        }
+        el.textContent = message;
+        el.classList.add('visible');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.remove('visible'), 3500);
+    }
+
+    // The whole state of the rack: cables, knob/select values and module slots
+    function serializePatch() {
+        const controls = {};
+        Object.values(state.modules).forEach(m => {
+            const values = {};
+            Object.entries(m.controls).forEach(([label, ctl]) => { values[label] = ctl.get(); });
+            if (Object.keys(values).length) controls[m.id] = values;
+        });
+        return {
+            format: PATCH_FORMAT,
+            version: PATCH_VERSION,
+            cables: state.patches.map(p => [p.srcModuleId, p.srcJackId, p.destModuleId, p.destJackId]),
+            controls,
+            slots: state.slots.slice()
+        };
+    }
+
+    // Applies a patch object. Unknown modules, jacks and controls are skipped; invalid data throws.
+    function applyPatch(data) {
+        if (!data || typeof data !== 'object' || data.format !== PATCH_FORMAT) {
+            throw new Error('not an Organum Modulare patch file');
+        }
+        if (data.version !== PATCH_VERSION) {
+            throw new Error(`unsupported patch version (${data.version})`);
+        }
+        if (!Array.isArray(data.cables) || data.cables.length > MAX_CABLES) {
+            throw new Error('invalid cable list');
+        }
+
+        TUT.busy = true;
+        try {
+            clearAllPatches();
+            resetAllControls();
+
+            Object.entries(data.controls || {}).forEach(([id, values]) => {
+                const m = state.modules[id];
+                if (!m || !values || typeof values !== 'object') return;
+                Object.entries(values).forEach(([label, v]) => {
+                    const ctl = Object.prototype.hasOwnProperty.call(m.controls, label) ? m.controls[label] : null;
+                    if (!ctl) return;
+                    if (ctl.kind === 'knob' && typeof v === 'number' && isFinite(v)) ctl.set(v);
+                    else if (ctl.kind === 'select' && typeof v === 'string') ctl.set(v);
+                });
+            });
+
+            // Slots: accepted only if every module appears exactly once
+            const ids = Object.keys(state.modules);
+            const slots = data.slots;
+            if (Array.isArray(slots) && slots.length === state.slots.length) {
+                const used = slots.filter(s => s !== null);
+                if (used.length === ids.length && ids.every(id => used.includes(id))) {
+                    state.slots = slots.slice();
+                    state.slots.forEach((id, i) => { if (id) applySlot(id, i); });
+                }
+            }
+
+            data.cables.forEach(c => {
+                if (!Array.isArray(c) || c.length !== 4 || !c.every(x => typeof x === 'string')) return;
+                const [am, aj, bm, bj] = c;
+                const okA = state.modules[am] && Object.prototype.hasOwnProperty.call(state.modules[am].jacks, aj);
+                const okB = state.modules[bm] && Object.prototype.hasOwnProperty.call(state.modules[bm].jacks, bj);
+                if (okA && okB) connectPatch(am, aj, bm, bj);
+            });
+        } finally {
+            TUT.busy = false;
+        }
+        showCustomPreset();
+        renderCables();
+        tutorialRefresh();
+        scheduleAutosave();
+    }
+
+    function showCustomPreset() {
+        const sel = document.getElementById('preset-select');
+        if (!sel) return;
+        if (!sel.querySelector('option[value="custom"]')) {
+            const opt = document.createElement('option');
+            opt.value = 'custom';
+            opt.textContent = 'CUSTOM PATCH';
+            sel.appendChild(opt);
+        }
+        sel.value = 'custom';
+    }
+
+    function scheduleAutosave() {
+        if (!state.isStarted) return;
+        clearTimeout(autosaveTimer);
+        autosaveTimer = setTimeout(() => {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(serializePatch()));
+            } catch (e) { /* storage unavailable or full: autosave is best-effort */ }
+        }, 400);
+    }
+
+    // Restores the last autosaved patch. Returns false if there is none or it is invalid.
+    function restoreAutosave() {
+        let raw = null;
+        try { raw = localStorage.getItem(STORAGE_KEY); } catch (e) { return false; }
+        if (!raw) return false;
+        try {
+            applyPatch(JSON.parse(raw));
+            return true;
+        } catch (e) {
+            console.warn('Autosave ignored:', e);
+            return false;
+        }
+    }
+
+    function exportPatch() {
+        const blob = new Blob([JSON.stringify(serializePatch(), null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'organum-modulare-patch.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast('Patch saved as organum-modulare-patch.json');
+    }
+
+    function importPatchFile(file) {
+        if (!file) return;
+        if (file.size > 1024 * 1024) { showToast('Load failed: file too large'); return; }
+        file.text().then(text => {
+            applyPatch(JSON.parse(text));
+            showToast(`Patch loaded: ${file.name}`);
+        }).catch(err => {
+            showToast(`Load failed: ${err.message}`);
+        });
+    }
+
+    // ==========================================================================
+    // 8d. MIDI INPUT (Web MIDI API)
+    // ==========================================================================
+    // Note on/off, pitch bend (±2 semitones) and "all notes off". Velocity is not used.
+    // MIDI note 60 (C4) is the same as the virtual-keyboard C4, and the - OCT / + OCT buttons
+    // transpose the MIDI notes too.
+    const MIDI_KEY = 'organum-modulare:midi';
+    const MIDI = { access: null, deviceId: 'all', channel: 0, held: new Set(), bend: 0 };
+
+    function midiSetStatus(text) {
+        const el = document.getElementById('midi-status');
+        if (el) el.textContent = text;
+    }
+
+    function midiSaveSettings() {
+        try {
+            localStorage.setItem(MIDI_KEY, JSON.stringify({ enabled: !!MIDI.access, device: MIDI.deviceId, channel: MIDI.channel }));
+        } catch (e) { /* best-effort */ }
+    }
+
+    function midiAllNotesOff() {
+        [...MIDI.held].forEach(idx => triggerNoteOff(idx));
+        MIDI.held.clear();
+    }
+
+    function midiNoteOn(note) {
+        const idx = note - 60;
+        MIDI.held.add(idx);
+        triggerNoteOn(idx);
+    }
+
+    function midiNoteOff(note) {
+        const idx = note - 60;
+        if (!MIDI.held.delete(idx)) return;
+        triggerNoteOff(idx);
+    }
+
+    function onMidiMessage(e) {
+        if (!state.isStarted || !e.data || e.data.length < 1) return;
+        if (MIDI.deviceId !== 'all' && e.target && e.target.id !== MIDI.deviceId) return;
+        const status = e.data[0];
+        if (status >= 0xF0) return; // system messages (clock, active sensing...)
+        const type = status & 0xF0;
+        const channel = (status & 0x0F) + 1;
+        if (MIDI.channel !== 0 && channel !== MIDI.channel) return;
+        const d1 = e.data[1] || 0;
+        const d2 = e.data[2] || 0;
+
+        if (type === 0x90) {
+            if (d2 > 0) midiNoteOn(d1); else midiNoteOff(d1);
+        } else if (type === 0x80) {
+            midiNoteOff(d1);
+        } else if (type === 0xE0) {
+            const value = (d2 << 7) | d1; // 14 bit, 8192 = centre
+            const kbd = state.modules['kbd1'];
+            if (kbd) kbd.setBend(((value - 8192) / 8192) * 2);
+        } else if (type === 0xB0 && (d1 === 123 || d1 === 120)) {
+            midiAllNotesOff(); // All Notes Off / All Sound Off
+        }
+    }
+
+    function midiRefreshDevices() {
+        const select = document.getElementById('midi-device');
+        if (!MIDI.access || !select) return;
+        const inputs = [...MIDI.access.inputs.values()].filter(i => i.state !== 'disconnected');
+        MIDI.access.inputs.forEach(input => { input.onmidimessage = onMidiMessage; });
+
+        select.innerHTML = '';
+        const all = document.createElement('option');
+        all.value = 'all';
+        all.textContent = 'All inputs';
+        select.appendChild(all);
+        inputs.forEach(i => {
+            const opt = document.createElement('option');
+            opt.value = i.id;
+            opt.textContent = i.name || i.id;
+            select.appendChild(opt);
+        });
+        if (MIDI.deviceId !== 'all' && !inputs.some(i => i.id === MIDI.deviceId)) {
+            MIDI.deviceId = 'all';
+            midiAllNotesOff(); // the selected device went away: do not leave notes hanging
+        }
+        select.value = MIDI.deviceId;
+        midiSetStatus(inputs.length === 0 ? 'no MIDI device found' :
+                      `${inputs.length} input${inputs.length > 1 ? 's' : ''}`);
+    }
+
+    async function enableMidi() {
+        if (MIDI.access) return;
+        if (!navigator.requestMIDIAccess) {
+            midiSetStatus('MIDI is not supported by this browser');
+            return;
+        }
+        try {
+            MIDI.access = await navigator.requestMIDIAccess({ sysex: false });
+        } catch (e) {
+            MIDI.access = null;
+            midiSetStatus('MIDI access denied');
+            return;
+        }
+        MIDI.access.onstatechange = () => {
+            const before = MIDI.held.size;
+            midiRefreshDevices();
+            if (before) midiAllNotesOff();
+        };
+        document.getElementById('btn-midi').hidden = true;
+        document.getElementById('midi-device').hidden = false;
+        document.getElementById('midi-channel').hidden = false;
+        document.getElementById('midi-channel').value = String(MIDI.channel);
+        midiRefreshDevices();
+        midiSaveSettings();
+    }
+
+    function setupMidi() {
+        const btn = document.getElementById('btn-midi');
+        const dev = document.getElementById('midi-device');
+        const ch = document.getElementById('midi-channel');
+        if (!btn || !dev || !ch) return;
+
+        ch.innerHTML = '<option value="0">Omni</option>' +
+            Array.from({ length: 16 }, (_, i) => `<option value="${i + 1}">Ch ${i + 1}</option>`).join('');
+
+        btn.addEventListener('click', () => { enableMidi(); btn.blur(); });
+        dev.addEventListener('change', () => {
+            midiAllNotesOff();
+            MIDI.deviceId = dev.value;
+            midiSaveSettings();
+            dev.blur();
+        });
+        ch.addEventListener('change', () => {
+            midiAllNotesOff();
+            MIDI.channel = parseInt(ch.value, 10);
+            midiSaveSettings();
+            ch.blur();
+        });
+
+        try {
+            const saved = JSON.parse(localStorage.getItem(MIDI_KEY) || 'null');
+            if (saved) {
+                if (typeof saved.device === 'string') MIDI.deviceId = saved.device;
+                if (Number.isInteger(saved.channel) && saved.channel >= 0 && saved.channel <= 16) MIDI.channel = saved.channel;
+                MIDI.autoEnable = !!saved.enabled;
+            }
+        } catch (e) { /* ignore unreadable settings */ }
+    }
+
+    // ==========================================================================
     // 9. STARTUP & CONTROLS BINDING
     // ==========================================================================
 
@@ -2232,12 +2557,12 @@ document.addEventListener('DOMContentLoaded', () => {
         initAudioContext();
         state.isStarted = true;
 
-        // Inizializza Moduli Audio
+        // Initialize audio modules
         buildSynthRack();
         initKeyboard();
 
-        // Carica Preset di Default (BASIC SYNTH)
-        loadPreset('basic');
+        // Last session if there is one, otherwise the default preset (BASIC SYNTH)
+        if (!restoreAutosave()) loadPreset('basic');
 
         // UI Updates
         btnStart.disabled = true;
@@ -2245,6 +2570,8 @@ document.addEventListener('DOMContentLoaded', () => {
         btnStart.classList.remove('pulse');
         btnReset.disabled = false;
         presetSelect.disabled = false;
+        ['btn-save', 'btn-load', 'btn-midi'].forEach(id => { document.getElementById(id).disabled = false; });
+        if (MIDI.autoEnable) enableMidi();
         tutorialRefresh();
     });
 
@@ -2255,14 +2582,30 @@ document.addEventListener('DOMContentLoaded', () => {
         presetSelect.value = 'basic';
     });
 
+    document.getElementById('btn-save').addEventListener('click', () => {
+        if (state.isStarted) exportPatch();
+    });
+    const patchFileInput = document.getElementById('patch-file');
+    document.getElementById('btn-load').addEventListener('click', () => {
+        if (state.isStarted) patchFileInput.click();
+    });
+    patchFileInput.addEventListener('change', () => {
+        importPatchFile(patchFileInput.files[0]);
+        patchFileInput.value = ''; // allows loading the same file again
+    });
+
+    // Knob drags, select changes and resets are all followed by an autosave
+    ['pointerup', 'change', 'dblclick'].forEach(type => document.addEventListener(type, scheduleAutosave));
+
     presetSelect.addEventListener('change', (e) => {
         if (!state.isStarted) return;
         loadPreset(e.target.value);
     });
 
     setupTutorial();
+    setupMidi();
 
-    // Redraw cavi su Window Resize
+    // Redraw cables on window resize
     window.addEventListener('resize', () => {
         if (state.isStarted) renderCables();
     });
