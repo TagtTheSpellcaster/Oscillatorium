@@ -1,4 +1,4 @@
-# Organum Modulare
+# Oscillatorium
 
 **Version 1.0**
 
