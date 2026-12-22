@@ -318,7 +318,7 @@ Everything else is ignored, including **velocity**, the sustain pedal and system
 
 ## License
 
-Organum Modulare is free software, licensed under the **GNU General Public License, version 3** (see `LICENSE`). You may use, study, modify and redistribute it under the terms of that license. It comes with no warranty.
+Oscillatorium is free software, licensed under the **GNU General Public License, version 3** (see `LICENSE`). You may use, study, modify and redistribute it under the terms of that license. It comes with no warranty.
 
 ---
 
