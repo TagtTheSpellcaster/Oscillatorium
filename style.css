@@ -1047,3 +1047,24 @@ body {
 .app-footer a:focus-visible {
     color: var(--accent-gold);
 }
+
+/* VCO: levels of the four waveforms on one row */
+.knob-row-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    justify-items: center;
+    gap: 0;
+}
+
+.knob-row-3 {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    justify-items: center;
+    gap: 0;
+}
+
+.control-label-block {
+    display: block;
+    width: 100%;
+    text-align: center;
+}

@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.10
+ * Version 1.11
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -78,13 +78,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // --- LADDER FILTER (AudioWorklet) ---
+    // --- AUDIOWORKLET PROCESSORS: LADDER FILTER AND VCO ---
     // A 4-pole (24 dB/octave) low-pass ladder filter with resonance feedback and a tanh saturation at
     // the input of every stage. The four one-pole stages are trapezoidal (TPT) integrators, so the
     // cutoff is accurate right up to high frequencies; the feedback loop is solved with a linear
     // prediction and the saturation is applied to the stages. Resonance k: 0..4, self-oscillation near 4.
-    // The processor code is loaded through a Blob URL, so no extra file is needed.
+    // The processors' code is loaded through a Blob URL, so no extra file is needed.
+    // The VCO processor follows the ladder filter further down in the same source.
     const LADDER_PROCESSOR = 'oscillatorium-ladder';
+    const VCO_PROCESSOR = 'oscillatorium-vco';
     const LADDER_WORKLET_SRC = `
     class OscillatoriumLadder extends AudioWorkletProcessor {
         static get parameterDescriptors() {
@@ -138,6 +140,68 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
     registerProcessor('${LADDER_PROCESSOR}', OscillatoriumLadder);
+
+    // Oscillator with four waveforms at once (levels) and hard sync.
+    // Input 0: SYNC IN (the saw ramp of another oscillator). Outputs: 0 = audio, 1 = SYNC OUT (naive saw ramp).
+    function polyBlep(t, dt) {
+        if (t < dt) { t /= dt; return t + t - t * t - 1; }
+        if (t > 1 - dt) { t = (t - 1) / dt; return t * t + t + t + 1; }
+        return 0;
+    }
+    class OscillatoriumVCO extends AudioWorkletProcessor {
+        static get parameterDescriptors() {
+            return [
+                { name: 'frequency', defaultValue: 261.63, minValue: 1, maxValue: 20000, automationRate: 'k-rate' },
+                { name: 'detune', defaultValue: 0, minValue: -48000, maxValue: 48000, automationRate: 'a-rate' },
+                { name: 'sine', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+                { name: 'tri', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+                { name: 'saw', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+                { name: 'sqr', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
+            ];
+        }
+        constructor() {
+            super();
+            this.phase = 0;
+            this.lastSync = 0;
+        }
+        process(inputs, outputs, parameters) {
+            const outA = outputs[0] && outputs[0][0];
+            if (!outA) return true;
+            const outS = outputs[1] && outputs[1][0];
+            const sIn = inputs[0] && inputs[0].length ? inputs[0][0] : null;
+            const base = parameters.frequency[0], det = parameters.detune;
+            const lSin = parameters.sine[0], lTri = parameters.tri[0], lSaw = parameters.saw[0], lSqr = parameters.sqr[0];
+            const sum = lSin + lTri + lSaw + lSqr;
+            const norm = sum > 1 ? 1 / sum : 1;  // several waveforms at full level are scaled down together
+            const detA = det.length > 1;
+            let ph = this.phase, last = this.lastSync;
+            for (let i = 0; i < outA.length; i++) {
+                let inc = base * Math.pow(2, det[detA ? i : 0] / 1200) / sampleRate;
+                if (!(inc > 0)) inc = 0; else if (inc > 0.49) inc = 0.49;
+                if (sIn) {
+                    const s = sIn[i];
+                    if (s - last < -1) {
+                        // The master has wrapped: restart the phase, with the sub-sample position of the wrap
+                        const slope = (s + 1) + (1 - last);
+                        ph = (slope > 0 ? (s + 1) / slope : 0) * inc;
+                    }
+                    last = s;
+                }
+                let v = 0;
+                if (lSin > 0) v += lSin * Math.sin(6.283185307179586 * ph);
+                if (lTri > 0) v += lTri * (1 - 4 * Math.abs(ph - 0.5));
+                if (lSaw > 0) v += lSaw * (2 * ph - 1 - polyBlep(ph, inc));
+                if (lSqr > 0) v += lSqr * ((ph < 0.5 ? 1 : -1) + polyBlep(ph, inc) - polyBlep(ph >= 0.5 ? ph - 0.5 : ph + 0.5, inc));
+                outA[i] = v * norm;
+                if (outS) outS[i] = 2 * ph - 1;
+                ph += inc;
+                if (ph >= 1) ph -= 1;
+            }
+            this.phase = ph; this.lastSync = last;
+            return true;
+        }
+    }
+    registerProcessor('${VCO_PROCESSOR}', OscillatoriumVCO);
     `;
 
     // Loads the processor into the AudioContext. If the browser has no AudioWorklet (or loading fails)
@@ -395,32 +459,68 @@ document.addEventListener('DOMContentLoaded', () => {
     class VCOModule extends BaseModule {
         constructor(id, x, y, title = 'VCO') {
             super(id, title, x, y);
-            
-            this.osc = state.audioCtx.createOscillator();
+
             this.baseOctave = 0;
-            this.detuneValue = 0;
-            this.osc.type = 'sawtooth';
-            this.osc.frequency.setValueAtTime(261.63, state.audioCtx.currentTime); // C4
-            this.osc.start();
+            this.levels = { sine: 0, tri: 0, saw: 1, sqr: 0 }; // level of each waveform (0..1)
+            // Worklet oscillator when available (several waveforms at once + hard sync); otherwise four
+            // native oscillators mixed together (the same waveforms and levels, but no sync)
+            this.hasSync = !!state.ladderReady;
 
             // Frequency modulator (CV In converter)
             this.cvGain = state.audioCtx.createGain();
             this.cvGain.gain.value = 1200; // 1V/Octave -> 1200 cents/V
-            this.cvGain.connect(this.osc.detune);
-
-            this.outputGain = state.audioCtx.createGain();
-            this.outputGain.gain.value = 0.8;
-            this.osc.connect(this.outputGain);
 
             // Modulation input (vibrato, slow FM, pitch envelope), separate from PITCH CV.
             // PITCH CV stays 1V/octave (1200 cents per unit) for the keyboard; MOD CV has an
             // adjustable depth in cents per unit of CV (MOD DEPTH knob).
             this.modGain = state.audioCtx.createGain();
             this.modGain.gain.value = 30; // ±30 cents with an input signal of amplitude 1
-            this.modGain.connect(this.osc.detune);
+
+            this.outputGain = state.audioCtx.createGain();
+            this.outputGain.gain.value = 0.8;
+
+            this.detuneParams = [];  // AudioParams that receive the pitch CV, the modulation and the DETUNE knob
+            this.freqParams = [];
+
+            if (this.hasSync) {
+                this.node = new AudioWorkletNode(state.audioCtx, VCO_PROCESSOR, {
+                    numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1],
+                    channelCount: 1, channelCountMode: 'explicit'
+                });
+                this.node.connect(this.outputGain, 0);
+                this.detuneParams.push(this.node.parameters.get('detune'));
+                this.freqParams.push(this.node.parameters.get('frequency'));
+                this.syncInNode = state.audioCtx.createGain();   // SYNC IN jack -> worklet input
+                this.syncInNode.connect(this.node);
+                this.syncOutNode = state.audioCtx.createGain();  // worklet output 1 -> SYNC OUT jack
+                this.node.connect(this.syncOutNode, 1);
+            } else {
+                const types = { sine: 'sine', tri: 'triangle', saw: 'sawtooth', sqr: 'square' };
+                this.waveGains = {};
+                this.mixGain = state.audioCtx.createGain();
+                this.mixGain.connect(this.outputGain);
+                Object.keys(types).forEach(k => {
+                    const osc = state.audioCtx.createOscillator();
+                    osc.type = types[k];
+                    osc.frequency.setValueAtTime(261.63, state.audioCtx.currentTime); // C4
+                    const g = state.audioCtx.createGain();
+                    g.gain.value = this.levels[k];
+                    osc.connect(g);
+                    g.connect(this.mixGain);
+                    osc.start();
+                    this.waveGains[k] = g;
+                    this.detuneParams.push(osc.detune);
+                    this.freqParams.push(osc.frequency);
+                });
+            }
+            this.detuneParams.forEach(p => { this.cvGain.connect(p); this.modGain.connect(p); });
 
             this.registerJack('cvPitch', 'PITCH CV', CONFIG.jackTypes.CV_IN, this.cvGain);
             this.registerJack('cvMod', 'MOD CV', CONFIG.jackTypes.CV_IN, this.modGain);
+            if (this.hasSync) {
+                this.registerJack('syncIn', 'SYNC IN', CONFIG.jackTypes.AUDIO_IN, this.syncInNode);
+                this.registerJack('syncOut', 'SYNC OUT', CONFIG.jackTypes.AUDIO_OUT, this.syncOutNode);
+            }
             this.registerJack('audioOut', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.outputGain);
 
             this.render();
@@ -431,10 +531,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const content = document.createElement('div');
             content.className = 'module-content';
 
-            // Waveform Selector
-            const waveGroup = document.createElement('div');
-            waveGroup.className = 'control-group';
-            waveGroup.innerHTML = '<span class="control-label">WAVEFORM</span>';
+            // Legacy WAVEFORM control, not shown: presets, tutorial steps and patches saved before the
+            // waveform mix existed select one waveform with it (that waveform at full level, the others at 0).
             const select = document.createElement('select');
             select.className = 'module-select';
             select.innerHTML = `
@@ -442,47 +540,97 @@ document.addEventListener('DOMContentLoaded', () => {
                 <option value="square">SQUARE</option>
                 <option value="triangle">TRI</option>
                 <option value="sine">SINE</option>
+                <option value="mix">MIX</option>
             `;
-            select.addEventListener('change', (e) => { this.osc.type = e.target.value; });
-            this.registerSelectControl('WAVEFORM', select, 'sawtooth', (v) => { this.osc.type = v; });
-            waveGroup.appendChild(select);
-            content.appendChild(waveGroup);
+            const names = { sawtooth: 'saw', square: 'sqr', triangle: 'tri', sine: 'sine' };
+            const apply = (v) => {
+                if (!names[v]) return; // MIX: the levels are left as they are
+                Object.keys(this.levels).forEach(k => this.setLevel(k, k === names[v] ? 1 : 0));
+            };
+            select.addEventListener('change', (e) => apply(e.target.value));
+            this.registerSelectControl('WAVEFORM', select, 'sawtooth', apply);
+            this.waveSelect = select;
+            select.hidden = true;
+            content.appendChild(select);
 
-            // Octave & Detune Knobs
-            const knobOct = this.createKnobElement('OCTAVE', -2, 2, 0, 1, (val) => {
+            // Level of each waveform
+            const mixRow = document.createElement('div');
+            mixRow.className = 'knob-row knob-row-4';
+            const mixLabel = document.createElement('span');
+            mixLabel.className = 'control-label control-label-block';
+            mixLabel.textContent = 'WAVEFORM MIX';
+            content.appendChild(mixLabel);
+            this.levelKnobs = {};
+            [['SINE', 'sine'], ['TRI', 'tri'], ['SAW', 'saw'], ['SQR', 'sqr']].forEach(([label, key]) => {
+                const knob = this.createKnobElement(label, 0, 1, key === 'saw' ? 1 : 0, 0.01, (val) => {
+                    this.levels[key] = val;
+                    this.applyLevel(key);
+                    this.updateWaveSelect();
+                });
+                mixRow.appendChild(knob);
+            });
+            content.appendChild(mixRow);
+
+            // Octave, Detune and Modulation depth
+            const row = document.createElement('div');
+            row.className = 'knob-row knob-row-3';
+            row.appendChild(this.createKnobElement('OCTAVE', -2, 2, 0, 1, (val) => {
                 this.baseOctave = val;
                 this.updateFrequency();
-            });
-            const knobDetune = this.createKnobElement('DETUNE', -50, 50, 0, 0.1, (val) => {
-                this.osc.detune.setValueAtTime(val, state.audioCtx.currentTime);
-            });
-
-            content.appendChild(knobOct);
-            const knobMod = this.createKnobElement('MOD DEPTH (CENT)', 0, 200, 30, 1, (val) => {
+            }));
+            row.appendChild(this.createKnobElement('DETUNE', -50, 50, 0, 0.1, (val) => {
+                this.detuneParams.forEach(p => p.setValueAtTime(val, state.audioCtx.currentTime));
+            }));
+            row.appendChild(this.createKnobElement('MOD DEPTH (CENT)', 0, 200, 30, 1, (val) => {
                 this.modGain.gain.setValueAtTime(val, state.audioCtx.currentTime);
-            });
-
-            content.appendChild(knobDetune);
-            content.appendChild(knobMod);
+            }));
+            content.appendChild(row);
 
             // Jacks Row
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
             jacksRow.appendChild(this.createJackElement('cvPitch'));
             jacksRow.appendChild(this.createJackElement('cvMod'));
+            if (this.hasSync) jacksRow.appendChild(this.createJackElement('syncIn'));
             content.appendChild(jacksRow);
 
             const jacksRow2 = document.createElement('div');
             jacksRow2.className = 'jacks-row';
+            if (this.hasSync) jacksRow2.appendChild(this.createJackElement('syncOut'));
             jacksRow2.appendChild(this.createJackElement('audioOut'));
             content.appendChild(jacksRow2);
 
             panel.appendChild(content);
         }
 
+        // Sets a waveform level through its knob (the knob callback applies it)
+        setLevel(key, v) {
+            this.setControl(key.toUpperCase(), v);
+        }
+
+        applyLevel(key) {
+            const v = this.levels[key], now = state.audioCtx.currentTime;
+            if (this.hasSync) {
+                this.node.parameters.get(key).setValueAtTime(v, now);
+            } else {
+                this.waveGains[key].gain.setValueAtTime(v, now);
+                const sum = this.levels.sine + this.levels.tri + this.levels.saw + this.levels.sqr;
+                this.mixGain.gain.setValueAtTime(sum > 1 ? 1 / sum : 1, now); // same scaling as the worklet
+            }
+        }
+
+        // The WAVEFORM menu shows the waveform when exactly one is at full level, otherwise MIX
+        updateWaveSelect() {
+            if (!this.waveSelect) return;
+            const L = this.levels;
+            const only = (k) => Object.keys(L).every(o => L[o] === (o === k ? 1 : 0));
+            const found = [['saw', 'sawtooth'], ['sqr', 'square'], ['tri', 'triangle'], ['sine', 'sine']].find(([k]) => only(k));
+            this.waveSelect.value = found ? found[1] : 'mix';
+        }
+
         updateFrequency() {
             const freq = 261.63 * Math.pow(2, this.baseOctave);
-            this.osc.frequency.setValueAtTime(freq, state.audioCtx.currentTime);
+            this.freqParams.forEach(p => p.setValueAtTime(freq, state.audioCtx.currentTime));
         }
     }
 
@@ -1844,6 +1992,20 @@ document.addEventListener('DOMContentLoaded', () => {
         );
         if (exists) return false;
 
+        // A sync loop (VCO A syncs VCO B which syncs VCO A) would be a cycle without delay in the
+        // audio graph, which Web Audio silences: it is rejected
+        if (srcJackId === 'syncOut' && destJackId === 'syncIn') {
+            const seen = new Set();
+            const reaches = (from, target) => {
+                if (from === target) return true;
+                if (seen.has(from)) return false;
+                seen.add(from);
+                return state.patches.some(p => p.srcModuleId === from && p.srcJackId === 'syncOut' &&
+                    p.destJackId === 'syncIn' && reaches(p.destModuleId, target));
+            };
+            if (reaches(destModuleId, srcModuleId)) return false;
+        }
+
         // AudioNode or logic gate connection
         if (srcJack.type === CONFIG.jackTypes.GATE_OUT) {
             srcJack.audioNode.connectGate(destJack.audioNode);
@@ -2737,6 +2899,59 @@ document.addEventListener('DOMContentLoaded', () => {
             state.modules['adsr2'].setControl('SUSTAIN', 0.15);
             state.modules['adsr2'].setControl('RELEASE', 0.2);
         }
+        else if (name === 'sync-lead') {
+            // SYNC LEAD: VCO 1 (master) resets VCO 2 (slave) at every period; a slow LFO sweeps the slave's pitch.
+            // Only VCO 2 is heard, and its timbre changes with the ratio between the two frequencies.
+            // Without AudioWorklet (no SYNC jacks) the slave is simply heard without sync.
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'pitchOut', 'vco2', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('kbd1', 'gateOut', 'adsr2', 'gateIn');
+            if (state.modules['vco1'].jacks.syncOut) connectPatch('vco1', 'syncOut', 'vco2', 'syncIn');
+            connectPatch('lfo1', 'out', 'vco2', 'cvPitch');
+            connectPatch('vco2', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('adsr2', 'envOut', 'vcf1', 'cvCutoff');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+            state.modules['vco2'].setControl('OCTAVE', 1);
+            state.modules['lfo1'].setControl('RATE (HZ)', 0.3);
+            state.modules['lfo1'].setControl('AMOUNT', 0.6);
+            state.modules['vcf1'].setControl('CUTOFF', 1800);
+            state.modules['vcf1'].setControl('RESONANCE', 2);
+            state.modules['adsr1'].setControl('ATTACK', 0.005);
+            state.modules['adsr1'].setControl('DECAY', 0.3);
+            state.modules['adsr1'].setControl('SUSTAIN', 0.85);
+            state.modules['adsr1'].setControl('RELEASE', 0.25);
+            state.modules['adsr2'].setControl('ATTACK', 0.005);
+            state.modules['adsr2'].setControl('DECAY', 0.4);
+            state.modules['adsr2'].setControl('SUSTAIN', 0.5);
+            state.modules['adsr2'].setControl('RELEASE', 0.25);
+        }
+        else if (name === 'multi-wave') {
+            // MULTI WAVE: VCO 1 = saw + square, VCO 2 = triangle + sine an octave down, slightly detuned, through the MIXER
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'pitchOut', 'vco2', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('vco1', 'audioOut', 'mix1', 'in1');
+            connectPatch('vco2', 'audioOut', 'mix1', 'in2');
+            connectPatch('mix1', 'out', 'vcf1', 'audioIn');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+            state.modules['vco1'].setControl('SAW', 0.7);
+            state.modules['vco1'].setControl('SQR', 0.5);
+            state.modules['vco2'].setControl('SAW', 0);
+            state.modules['vco2'].setControl('TRI', 0.8);
+            state.modules['vco2'].setControl('SINE', 0.6);
+            state.modules['vco2'].setControl('OCTAVE', -1);
+            state.modules['vco2'].setControl('DETUNE', 6);
+            state.modules['mix1'].setControl('LEVEL 1', 0.6);
+            state.modules['mix1'].setControl('LEVEL 2', 0.7);
+            state.modules['vcf1'].setControl('CUTOFF', 2500);
+            state.modules['adsr1'].setControl('ATTACK', 0.02);
+            state.modules['adsr1'].setControl('RELEASE', 0.3);
+        }
         // INIT = no cables connected
     }
 
@@ -2901,7 +3116,9 @@ document.addEventListener('DOMContentLoaded', () => {
         { id: 'oscillator', match: ['oscillators?', 'oscillates?'], title: 'Oscillator',
           text: 'A circuit that produces a repeating wave. Fast ones make audible notes (see VCO); slow ones are used for control (see LFO).' },
         { id: 'waveform', match: ['waveforms?'], title: 'Waveform',
-          text: 'The shape of one cycle of a wave. It decides the timbre: sine is pure, triangle is soft, square is hollow, sawtooth is bright and buzzy.' },
+          text: 'The shape of one cycle of a wave. It decides the timbre: sine is pure, triangle is soft, square is hollow, sawtooth is bright and buzzy. A VCO can mix the four at once.' },
+        { id: 'sync', match: ['hard sync', 'sync'], title: 'Oscillator sync',
+          text: 'Hard sync: a master oscillator restarts a slave oscillator at the start of each master cycle. The pitch is the master\'s; the slave\'s frequency shapes the timbre.' },
         { id: 'timbre', match: ['timbre'], title: 'Timbre',
           text: 'The character of a sound that distinguishes two instruments playing the same note. In a synthesizer it depends mainly on the harmonics the sound contains.' },
         { id: 'pitch', match: ['pitch'], title: 'Pitch',
@@ -3061,7 +3278,7 @@ document.addEventListener('DOMContentLoaded', () => {
                   done: `<p>The sound is continuous: the VCO always oscillates and nothing interrupts it. This is expected; it is solved in lesson 4.</p>
                          <p>Meanwhile, to silence it: <button class="btn btn-small" data-act="mute">MUTE</button> The patch keeps running; press the button again to hear it.</p>` },
                 { title: 'Timbre and level', focus: ['vco1', 'out1'], text:
-                    `<p>Change <b>WAVEFORM</b> (SAW, SQUARE, TRI, SINE) and <b>OCTAVE</b> on VCO 1. <b>VOLUME</b> on OUTPUT sets the level; the <b>SIGNAL</b> LED lights up when a signal is present.</p>` }
+                    `<p>Change the waveform levels (<b>SINE</b>, <b>TRI</b>, <b>SAW</b>, <b>SQR</b>; try one at 1 and the others at 0) and <b>OCTAVE</b> on VCO 1. <b>VOLUME</b> on OUTPUT sets the level; the <b>SIGNAL</b> LED lights up when a signal is present.</p>` }
             ]
         },
         {
@@ -3157,6 +3374,42 @@ document.addEventListener('DOMContentLoaded', () => {
             ]
         },
         {
+            title: 'Waveform mix',
+            summary: 'Several waveforms from one oscillator at the same time.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'Four levels', focus: ['vco1'], play: true, text:
+                    `<p>Each VCO has four waveforms, each with its own level: <b>SINE</b>, <b>TRI</b>, <b>SAW</b> and <b>SQR</b>. Initially only SAW is at 1.</p>
+                     <p>Play a note and move the four knobs: a waveform at 0 is silent, so the old "choose one waveform" is the case where one level is 1 and the others 0.</p>` },
+                { title: 'Mixing them', focus: ['vco1'], play: true, text:
+                    `<p>Try <b>SAW</b> = 0.7 and <b>SQR</b> = 0.5: the two waves start together on every cycle, so the result is one oscillator with a fuller, more complex timbre than either wave alone. Adding <b>SINE</b> at a low level strengthens the fundamental.</p>
+                     <p>This is different from two VCOs through the MIXER: there the two waves can have different pitches or detune; here they always share the same pitch and phase.</p>` },
+                { title: 'Level of the sum', focus: ['vco1'], text:
+                    `<p>If the levels add up to more than 1, the oscillator divides them by their sum, so that raising a third waveform does not make the output louder and it never exceeds the single-wave level. If the sum is 1 or less, the levels are used as they are.</p>
+                     <p>For an example with two oscillators, load the <b>MULTI WAVE</b> preset from the menu.</p>` }
+            ]
+        },
+        {
+            title: 'Oscillator sync',
+            summary: 'One VCO restarts another: the classic sweeping lead.',
+            needsWorklet: true,
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT, C_VCO_VCF],
+            steps: [
+                { title: 'What sync is', focus: ['vco1', 'vco2'], text:
+                    `<p>With <b>hard sync</b> a <i>master</i> oscillator restarts a <i>slave</i> oscillator at the beginning of each of its own cycles. The pitch you hear is the master's; the slave's frequency only decides which part of its wave is played before it is cut and restarted, and that decides the timbre.</p>
+                     <p>The master's <b>SYNC OUT</b> goes to the slave's <b>SYNC IN</b>. Only the slave is normally heard.</p>` },
+                { title: 'Master and slave', focus: ['vco1', 'vco2', 'vcf1'],
+                  need: [['kbd1', 'pitchOut', 'vco2', 'cvPitch'], ['vco1', 'syncOut', 'vco2', 'syncIn'], ['vco2', 'audioOut', 'vcf1', 'audioIn']],
+                  forbid: [C_VCO_VCF], play: true, text:
+                    `<p>Connect the <b>PITCH CV</b> of KEYBOARD to the <b>PITCH CV</b> of VCO 2, <b>SYNC OUT</b> of VCO 1 to <b>SYNC IN</b> of VCO 2, and <b>AUDIO OUT</b> of VCO 2 to <b>AUDIO IN</b> of the VCF. Remove the direct VCO 1 → VCF cable: VCO 1 is only the master.</p>
+                     <p>Play a note, then raise <b>OCTAVE</b> on VCO 2 to +1 or change its <b>DETUNE</b>: the pitch stays the same, the timbre changes. With VCO 2 at the same frequency as VCO 1 there is no audible effect.</p>` },
+                { title: 'The sweep', focus: ['lfo1', 'vco2'], need: [['lfo1', 'out', 'vco2', 'cvPitch']], play: true, text:
+                    `<p>Connect <b>LFO OUT</b> to the <b>PITCH CV</b> of VCO 2. Set the LFO <b>RATE</b> to about 0.3 Hz and <b>AMOUNT</b> to about 0.6, with VCO 2 at OCTAVE +1.</p>
+                     <p>The slave's frequency now rises and falls slowly while the heard pitch stays the master's: this is the sweep typical of sync leads. Load the <b>SYNC LEAD</b> preset to hear the complete patch.</p>
+                     <p>Note: a sync cable that would close a loop (VCO 1 → VCO 2 → VCO 1) is refused.</p>` }
+            ]
+        },
+        {
             title: 'Arpeggiator',
             summary: 'Playing a chord one note at a time, automatically.',
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
@@ -3227,7 +3480,7 @@ document.addEventListener('DOMContentLoaded', () => {
             steps: [
                 { title: 'Sources', text:
                     `<ul>
-                       <li><b>VCO 1, VCO 2</b>: oscillators (SAW, SQUARE, TRI, SINE). Inputs: PITCH CV, MOD CV (vibrato).</li>
+                       <li><b>VCO 1, VCO 2</b>: oscillators with four waveforms at once (SINE, TRI, SAW, SQR levels). Inputs: PITCH CV, MOD CV (vibrato), SYNC IN. Outputs: AUDIO OUT, SYNC OUT.</li>
                        <li><b>NOISE</b>: white or pink noise.</li>
                        <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys, plus MOD CV from the MOD WHEEL.</li>
                      </ul>` },
@@ -3357,10 +3610,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function tutorialMenuHtml() {
         const items = TUTORIAL_LESSONS.map((l, i) => {
-            const locked = l.reset !== false && !state.isStarted;
+            const noWorklet = !!l.needsWorklet && state.isStarted && !state.ladderReady;
+            const locked = (l.reset !== false && !state.isStarted) || noWorklet;
             return `<button class="t-lesson${TUT.completed.has(i) ? ' t-completed' : ''}" data-act="lesson" data-i="${i}"${locked ? ' disabled' : ''}>
                         <span class="t-num">${TUT.completed.has(i) ? '✓' : i}</span>
-                        <span><b>${l.title}</b><br><small>${l.summary}</small></span>
+                        <span><b>${l.title}</b><br><small>${l.summary}${noWorklet ? ' Not available: it needs the page to be served over http(s), not opened as a file.' : ''}</small></span>
                     </button>`;
         }).join('');
         const warn = state.isStarted ? '' : '<p class="t-warn">Press START SYNTH to use the lessons that involve cables.</p>';

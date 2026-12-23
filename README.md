@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.10**
+**Version 1.11**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -28,10 +28,11 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 - Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
 - Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
 - Modules can be rearranged in a 7 × 3 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules. The wide SEQUENCER is fixed at the left of the third row (two slots); the other slots of that row are free.
-- Ten presets, including an empty patch (INIT).
+- Twelve presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
-- Integrated interactive tutorial with thirteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
+- Oscillators with four waveforms at once (sine, triangle, sawtooth, square, each with its own level) and hard sync between oscillators.
+- Integrated interactive tutorial with fifteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
 
 ## Running it
@@ -46,7 +47,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 
 1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
 2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
-3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 12 lists what to check.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 14 lists what to check.
 4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
 
 ## User interface
@@ -90,6 +91,8 @@ Subtractive synthesis starts from a sound that is rich in harmonics and *removes
 - *Triangle*: odd harmonics that fall off quickly, soft.
 - *Sine*: the fundamental only, pure.
 
+In Oscillatorium each VCO has all four at once, with a level for each (see the VCO reference).
+
 **2. The filter (VCF).** It attenuates part of the spectrum. A *low-pass* filter lets low frequencies through and attenuates the ones above the **cutoff**: lowering the cutoff makes the sound darker. *High-pass* does the opposite; *band-pass* keeps a band around the cutoff. **Resonance** boosts the region around the cutoff and gives the characteristic whistling or "wow" sound when the cutoff moves.
 
 **3. The amplifier (VCA).** It sets the volume. Without a controller the VCA is either always open or always closed; connecting an envelope to it makes the sound start and stop with each note.
@@ -111,12 +114,16 @@ Ranges and defaults are those of the knobs in the interface.
 
 | Control | Range | Default | Notes |
 |---|---|---|---|
-| WAVEFORM | SAW, SQUARE, TRI, SINE | SAW | |
+| SINE, TRI, SAW, SQR | 0 to 1 each | SAW 1, the others 0 | Level of each waveform. All four are generated together with the same pitch and phase. If the four levels add up to more than 1, they are divided by their sum, so the output never exceeds the level of a single full wave. |
 | OCTAVE | −2 to +2 | 0 | Whole octaves. |
 | DETUNE | −50 to +50 cents | 0 | Fine tuning. |
 | MOD DEPTH (CENT) | 0 to 200 | 30 | Pitch change, in cents, per unit of CV at MOD CV. |
 
-Jacks: **PITCH CV** (in, 1 V/octave), **MOD CV** (in, for vibrato), **AUDIO OUT**.
+Jacks: **PITCH CV** (in, 1 V/octave), **MOD CV** (in, for vibrato), **SYNC IN** (in), **SYNC OUT** (out), **AUDIO OUT**.
+
+**Hard sync.** A master oscillator restarts a slave oscillator at the beginning of each of its own cycles. Connect **SYNC OUT** of the master to **SYNC IN** of the slave and take the sound from the slave's **AUDIO OUT**. The pitch you hear is the master's; the slave's frequency (PITCH CV, OCTAVE, DETUNE, or a modulation such as an LFO) changes the timbre. If the slave has the same frequency as the master, sync has no audible effect. SYNC OUT carries a sawtooth ramp at the oscillator's own frequency; a cable that would close a sync loop (VCO 1 → VCO 2 → VCO 1) is refused.
+
+**Implementation and limits.** The oscillator is an AudioWorklet (the same mechanism as LADDER 24): sawtooth and square use PolyBLEP anti-aliasing, the triangle is not band-limited, and at the sync reset the slave wave restarts without correction, so a slave far above the master can produce some aliasing. As for LADDER 24, the worklet is available only on pages served over HTTPS or from `localhost`. When `index.html` is opened from disk (`file://`) the VCO falls back to four standard oscillators with the same levels: the waveform mix works, the SYNC jacks do not appear and the "Oscillator sync" lesson is disabled. Patches saved before the waveform mix existed still load: their single waveform becomes the corresponding level at 1.
 
 ### NOISE
 
@@ -283,6 +290,8 @@ Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds abou
 | NOISE + DELAY | Noise through a band-pass filter, short envelope, then delay: a percussive sound with echo. |
 | MOOG BASS | Two oscillators an octave down (saw and detuned square) through the MIXER, LADDER 24 filter opened by an envelope, a short bass note. |
 | SEQUENCE | SEQUENCER (16 steps, a bass pattern with two rests, 118 BPM, 1/16) driving VCO 1 and ADSR 1, then filter, VCA and delay. Press RUN on the SEQUENCER. |
+| SYNC LEAD | VCO 1 (master) syncs VCO 2 (slave, one octave up); an LFO at 0.3 Hz sweeps the slave's pitch, so the timbre changes slowly while the note stays the same. Without the worklet (`file://`) the slave is heard without sync. |
+| MULTI WAVE | VCO 1 with SAW 0.7 and SQR 0.5, VCO 2 with TRI 0.8 and SINE 0.6 an octave down and 6 cents sharp, through the MIXER. |
 | ARPEGGIO | ARPEGGIATOR (UP/DOWN, 1/16, 2 octaves, HOLD ON) driving VCO 1 and ADSR 1, with a short envelope and delay. |
 
 ## Saving and loading patches
@@ -298,7 +307,7 @@ The file is plain JSON and contains no audio:
   "format": "oscillatorium-patch",
   "version": 1,
   "cables": [["kbd1", "pitchOut", "vco1", "cvPitch"]],
-  "controls": { "vco1": { "WAVEFORM": "sawtooth", "OCTAVE": 0 } },
+  "controls": { "vco1": { "WAVEFORM": "sawtooth", "SINE": 0, "TRI": 0, "SAW": 1, "SQR": 0, "OCTAVE": 0 } },
   "slots": ["vco1", "vco2", "noise1"]
 }
 ```
