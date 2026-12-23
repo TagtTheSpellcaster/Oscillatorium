@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.9**
+**Version 1.10**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -203,8 +203,11 @@ Sends the pitch of the held key and the gate, plus the modulation wheel. Jacks: 
 | Control | Range | Default |
 |---|---|---|
 | MOD WHEEL | 0 to 1 | 0 |
+| GLIDE (S) | 0 to 1.5 s | 0 |
 
 **MOD WHEEL** is a constant CV from 0 to 1 on the MOD CV jack. It is a knob on the panel, mirrored by the MOD wheel next to the keyboard, and is also driven by the modulation wheel (CC 1) of a MIDI keyboard. Useful destinations: **CUTOFF CV** of the VCF (at 1 the cutoff rises by two octaves), **AMOUNT CV** of the LFO (vibrato whose depth you control), the CV input of ATT/OFFSET to scale it. Like a physical mod wheel it does not spring back; use a double click to reset it to 0.
+
+**GLIDE (S)** is the portamento: the time the pitch takes to slide from one note to the next (0 = off, each note starts at once). The slide is linear in pitch, so it lasts the same time whatever the interval. As on a Minimoog, the slide always starts from the previous note, even if that key has already been released, so the first note after a pause also slides from the last one played. It acts on the PITCH CV of the KEYBOARD only: the ARPEGGIATOR and the SEQUENCER do not glide. Pitch bend does not interrupt a glide.
 
  The gate can be connected to several inputs at once. With several keys held, the last pressed note sounds; releasing it returns to the previous held key without retriggering the envelope.
 

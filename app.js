@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.9
+ * Version 1.10
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -1171,7 +1171,17 @@ document.addEventListener('DOMContentLoaded', () => {
             this.cvPitchSource.offset.value = 0;
             this.noteIndex = 0;
             this.bend = 0;
+            this.glide = 0; // portamento time in seconds (0 = off)
             this.cvPitchSource.start();
+
+            // Pitch bend is a separate constant, summed with the (possibly gliding) note pitch,
+            // so a bend never interrupts a glide
+            this.bendSource = state.audioCtx.createConstantSource();
+            this.bendSource.offset.value = 0;
+            this.bendSource.start();
+            this.pitchSum = state.audioCtx.createGain();
+            this.cvPitchSource.connect(this.pitchSum);
+            this.bendSource.connect(this.pitchSum);
 
             // Modulation wheel: a constant CV between 0 and 1 (knob on the panel, MIDI CC 1)
             this.modSource = state.audioCtx.createConstantSource();
@@ -1181,7 +1191,7 @@ document.addEventListener('DOMContentLoaded', () => {
             // Virtual gate output trigger: several targets possible (one gate cable for each connected ADSR)
             this.gateTargets = new Set();
 
-            this.registerJack('pitchOut', 'PITCH CV', CONFIG.jackTypes.CV_OUT, this.cvPitchSource);
+            this.registerJack('pitchOut', 'PITCH CV', CONFIG.jackTypes.CV_OUT, this.pitchSum);
             this.registerJack('modOut', 'MOD CV', CONFIG.jackTypes.CV_OUT, this.modSource);
             this.registerJack('gateOut', 'GATE OUT', CONFIG.jackTypes.GATE_OUT, {
                 connectGate: (target) => {
@@ -1213,10 +1223,15 @@ document.addEventListener('DOMContentLoaded', () => {
             infoText.innerText = 'CONTROLS PITCH AND GATE VIA THE KEYBOARD BELOW.';
             content.appendChild(infoText);
 
-            content.appendChild(this.createKnobElement('MOD WHEEL', 0, 1, 0, 0.01, (val) => {
+            const knobGrid = document.createElement('div');
+            knobGrid.className = 'knob-grid';
+            knobGrid.appendChild(this.createKnobElement('MOD WHEEL', 0, 1, 0, 0.01, (val) => {
                 this.modSource.offset.setTargetAtTime(val, state.audioCtx.currentTime, 0.01);
                 if (wheels.mod) wheels.mod.set(val); // keeps the on-screen wheel in step with the knob, MIDI and patches
             }));
+            // Portamento: time taken to slide from one note to the next (0 = off)
+            knobGrid.appendChild(this.createKnobElement('GLIDE (S)', 0, 1.5, 0, 0.01, (val) => { this.glide = val; }));
+            content.appendChild(knobGrid);
 
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
@@ -1231,16 +1246,26 @@ document.addEventListener('DOMContentLoaded', () => {
         // Converts the note index (relative to C4) into a 1V/octave CV: 12 semitones = 1 V
         setPitch(noteIndex) {
             this.noteIndex = noteIndex;
-            this.cvPitchSource.offset.setValueAtTime((noteIndex + this.bend) / 12.0, state.audioCtx.currentTime);
+            const p = this.cvPitchSource.offset, now = state.audioCtx.currentTime, target = noteIndex / 12.0;
+            p.cancelScheduledValues(now);
+            if (this.glide > 0) {
+                // Portamento: a linear ramp in the pitch CV (constant glide time, in octaves) from wherever it is now
+                p.setValueAtTime(p.value, now);
+                p.linearRampToValueAtTime(target, now + this.glide);
+            } else {
+                p.setValueAtTime(target, now);
+            }
         }
 
         // Pitch bend in semitones (from the MIDI pitch wheel), added to the pitch CV
         setBend(semitones) {
             this.bend = semitones;
             if (wheels.pitch) wheels.pitch.set(semitones / 2); // the on-screen wheel covers -1..1 = -2..+2 semitones
-            this.cvPitchSource.offset.setTargetAtTime((this.noteIndex + semitones) / 12.0, state.audioCtx.currentTime, 0.01);
+            this.bendSource.offset.setTargetAtTime(semitones / 12.0, state.audioCtx.currentTime, 0.01);
             const arp = state.modules['arp1'];
             if (arp) arp.applyPitch();
+            const seq = state.modules['seq1'];
+            if (seq && seq.running) seq.applyPitch();
         }
 
         playNote(noteIndex) {
