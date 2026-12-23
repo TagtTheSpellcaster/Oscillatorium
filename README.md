@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.11**
+**Version 1.12**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -31,6 +31,8 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 - Twelve presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
+- Choices among a few options (filter type, LFO wave, arpeggiator pattern...) are made with buttons, not drop-down menus.
+- Slight random pitch drift of the oscillators, which can be turned off (DRIFT button).
 - Oscillators with four waveforms at once (sine, triangle, sawtooth, square, each with its own level) and hard sync between oscillators.
 - Integrated interactive tutorial with fifteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
@@ -120,6 +122,8 @@ Ranges and defaults are those of the knobs in the interface.
 | MOD DEPTH (CENT) | 0 to 200 | 30 | Pitch change, in cents, per unit of CV at MOD CV. |
 
 Jacks: **PITCH CV** (in, 1 V/octave), **MOD CV** (in, for vibrato), **SYNC IN** (in), **SYNC OUT** (out), **AUDIO OUT**.
+
+**Pitch drift.** Each VCO has its own slow random detune, produced by a mean-reverting random walk updated every 0.3 s and smoothed: it stays within ±6 cents (typically about ±2). It is added to the oscillator's detune, is the same for all four waveforms of a VCO, and is not part of the saved controls. Its effect is audible mostly with two oscillators tuned close together (slow beating); on a single oscillator it is hardly noticeable. The **DRIFT ON/OFF** button in the top bar turns it off, and the choice is remembered in the browser. For exact pitch measurements, for example when tuning against a reference, turn it off.
 
 **Hard sync.** A master oscillator restarts a slave oscillator at the beginning of each of its own cycles. Connect **SYNC OUT** of the master to **SYNC IN** of the slave and take the sound from the slave's **AUDIO OUT**. The pitch you hear is the master's; the slave's frequency (PITCH CV, OCTAVE, DETUNE, or a modulation such as an LFO) changes the timbre. If the slave has the same frequency as the master, sync has no audible effect. SYNC OUT carries a sawtooth ramp at the oscillator's own frequency; a cable that would close a sync loop (VCO 1 → VCO 2 → VCO 1) is refused.
 

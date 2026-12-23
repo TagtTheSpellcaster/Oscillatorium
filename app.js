@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.11
+ * Version 1.12
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -47,6 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = {
         audioCtx: null,
         isStarted: false,
+        drift: true, // slow random pitch drift of the VCOs (DRIFT button; kept in localStorage, not in patches)
         muted: false, // output muted with the MUTE button (not part of a saved patch)
         octaveOffset: 0, // Keyboard base octave (0 = C4)
         modules: {},
@@ -247,10 +248,51 @@ document.addEventListener('DOMContentLoaded', () => {
             if (this.controls[label]) this.controls[label].set(value);
         }
 
+        // A choice among a few options shown as a row of buttons instead of a drop-down menu.
+        // The <select> stays in the page (hidden) as the holder of the value: controls, patches and
+        // autosave keep using it, the buttons only show and change it.
+        segmented(select, label) {
+            const wrap = document.createElement('div');
+            wrap.className = 'seg';
+            wrap.setAttribute('role', 'radiogroup');
+            if (label) wrap.setAttribute('aria-label', label);
+            select.hidden = true;
+            wrap.appendChild(select);
+            const opts = [...select.options];
+            if (opts.reduce((n, o) => n + o.text.length, 0) > 24) wrap.classList.add('seg-wide');
+            const buttons = opts.map(o => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = 'seg-btn';
+                b.textContent = o.text;
+                b.dataset.value = o.value;
+                b.setAttribute('role', 'radio');
+                b.addEventListener('click', () => {
+                    if (select.value !== o.value) {
+                        select.value = o.value;
+                        select.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    b.blur(); // the physical keyboard plays notes again at once
+                });
+                wrap.appendChild(b);
+                return b;
+            });
+            const refresh = () => buttons.forEach(b => {
+                const on = b.dataset.value === select.value;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-checked', String(on));
+            });
+            select.addEventListener('change', refresh);
+            select.addEventListener('segsync', refresh);
+            refresh();
+            return wrap;
+        }
+
         registerSelectControl(label, select, defaultValue, apply) {
             const set = (v) => {
                 if (![...select.options].some(o => o.value === v)) return; // value not offered by this select
                 select.value = v;
+                select.dispatchEvent(new Event('segsync')); // refreshes the buttons that stand for this select
                 apply(v);
             };
             this.controls[label] = { kind: 'select', get: () => select.value, set, reset: () => set(defaultValue) };
@@ -685,7 +727,7 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
             select.addEventListener('change', (e) => this.setType(e.target.value));
             this.registerSelectControl('TYPE', select, 'lowpass', (v) => this.setType(v));
-            typeGroup.appendChild(select);
+            typeGroup.appendChild(this.segmented(select, 'TYPE'));
             content.appendChild(typeGroup);
 
             // Cutoff & Resonance Knobs
@@ -931,7 +973,7 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
             select.addEventListener('change', (e) => { this.osc.type = e.target.value; });
             this.registerSelectControl('WAVE', select, 'sine', (v) => { this.osc.type = v; });
-            waveGroup.appendChild(select);
+            waveGroup.appendChild(this.segmented(select, "WAVE"));
             content.appendChild(waveGroup);
 
             const knobRate = this.createKnobElement('RATE (HZ)', 0.1, 20, 2.0, 0.1, (val) => {
@@ -1112,7 +1154,7 @@ document.addEventListener('DOMContentLoaded', () => {
             `;
             select.addEventListener('change', (e) => this.setType(e.target.value));
             this.registerSelectControl('TYPE', select, 'white', (v) => this.setType(v));
-            typeGroup.appendChild(select);
+            typeGroup.appendChild(this.segmented(select, "TYPE"));
             content.appendChild(typeGroup);
 
             const knobLevel = this.createKnobElement('LEVEL', 0, 1, 0.5, 0.01, (val) => {
@@ -1489,7 +1531,7 @@ document.addEventListener('DOMContentLoaded', () => {
             select.innerHTML = options.map(([v, text]) => `<option value="${v}">${text}</option>`).join('');
             select.addEventListener('change', (e) => apply(e.target.value));
             this.registerSelectControl(label, select, defaultValue, apply);
-            group.appendChild(select);
+            group.appendChild(this.segmented(select, label));
             return group;
         }
 
@@ -1805,7 +1847,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 select.innerHTML = options.map(([v, t]) => `<option value="${v}">${t}</option>`).join('');
                 select.addEventListener('change', (e) => apply(e.target.value));
                 this.registerSelectControl(label, select, def, apply);
-                g.appendChild(select);
+                g.appendChild(this.segmented(select, label));
                 return g;
             };
             sel.appendChild(mkSelect('RATE', [['1', '1/4'], ['2', '1/8'], ['4', '1/16']], '4', (v) => { this.division = parseInt(v, 10); }));
@@ -2604,7 +2646,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (!isBlack) {
                 keyEl.className = 'key-white';
-                keyEl.innerText = `${noteName}`;
                 whiteKeyCount++;
             } else {
                 keyEl.className = 'key-black';
@@ -3048,6 +3089,45 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         setupInteractionListeners();
+        setupDrift();
+    }
+
+    // Pitch drift: each VCO gets its own slow random detune (a mean-reverting random walk, a few cents at most,
+    // updated every 0.3 s and smoothed), like the unstable oscillators of analog synthesizers. It is added to
+    // the detune of the oscillator, so it does not change the saved controls. DRIFT in the top bar turns it off.
+    const DRIFT_STEP_MS = 300, DRIFT_MAX_CENTS = 6;
+    function gaussian() {
+        return (Math.random() + Math.random() + Math.random() + Math.random() - 2) * 1.732; // sd ~1
+    }
+    function setupDrift() {
+        const ctx = state.audioCtx;
+        if (state.driftTimer) clearInterval(state.driftTimer);
+        const items = ['vco1', 'vco2'].map(id => {
+            const m = state.modules[id];
+            const src = ctx.createConstantSource();
+            src.offset.value = 0;
+            m.detuneParams.forEach(p => src.connect(p)); // offset in cents, added to the detune
+            src.start();
+            return { src, x: 0 };
+        });
+        state.driftTimer = setInterval(() => {
+            const now = ctx.currentTime;
+            items.forEach(it => {
+                it.x = Math.max(-DRIFT_MAX_CENTS, Math.min(DRIFT_MAX_CENTS, it.x * 0.9 + gaussian() * 0.9));
+                if (typeof it.src.offset.setTargetAtTime === 'function') {
+                    it.src.offset.setTargetAtTime(state.drift ? it.x : 0, now, 0.5);
+                }
+            });
+        }, DRIFT_STEP_MS);
+    }
+
+    function updateDriftButton() {
+        const b = document.getElementById('btn-drift');
+        if (!b) return;
+        b.textContent = state.drift ? 'DRIFT ON' : 'DRIFT OFF';
+        b.classList.toggle('is-off', !state.drift);
+        b.setAttribute('aria-pressed', String(state.drift));
+        b.disabled = !state.isStarted;
     }
 
     // Output mute: the MUTE button in the top bar, the one in the tutorial panel and the ones
@@ -3117,6 +3197,8 @@ document.addEventListener('DOMContentLoaded', () => {
           text: 'A circuit that produces a repeating wave. Fast ones make audible notes (see VCO); slow ones are used for control (see LFO).' },
         { id: 'waveform', match: ['waveforms?'], title: 'Waveform',
           text: 'The shape of one cycle of a wave. It decides the timbre: sine is pure, triangle is soft, square is hollow, sawtooth is bright and buzzy. A VCO can mix the four at once.' },
+        { id: 'drift', match: ['drift'], title: 'Drift',
+          text: 'A slow, small and random change of the oscillators\' pitch (a few cents at most), like the instability of analog oscillators. It makes two close oscillators beat slowly. The DRIFT button in the top bar turns it on and off.' },
         { id: 'sync', match: ['hard sync', 'sync'], title: 'Oscillator sync',
           text: 'Hard sync: a master oscillator restarts a slave oscillator at the start of each master cycle. The pitch is the master\'s; the slave\'s frequency shapes the timbre.' },
         { id: 'timbre', match: ['timbre'], title: 'Timbre',
@@ -3480,7 +3562,7 @@ document.addEventListener('DOMContentLoaded', () => {
             steps: [
                 { title: 'Sources', text:
                     `<ul>
-                       <li><b>VCO 1, VCO 2</b>: oscillators with four waveforms at once (SINE, TRI, SAW, SQR levels). Inputs: PITCH CV, MOD CV (vibrato), SYNC IN. Outputs: AUDIO OUT, SYNC OUT.</li>
+                       <li><b>VCO 1, VCO 2</b>: oscillators with four waveforms at once (SINE, TRI, SAW, SQR levels). Inputs: PITCH CV, MOD CV (vibrato), SYNC IN. Outputs: AUDIO OUT, SYNC OUT. Both have a slight random pitch drift unless DRIFT is off in the top bar.</li>
                        <li><b>NOISE</b>: white or pink noise.</li>
                        <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys, plus MOD CV from the MOD WHEEL.</li>
                      </ul>` },
@@ -4164,6 +4246,7 @@ document.addEventListener('DOMContentLoaded', () => {
         presetSelect.disabled = false;
         ['btn-save', 'btn-load', 'btn-midi'].forEach(id => { document.getElementById(id).disabled = false; });
         updateMuteButtons();
+        updateDriftButton();
         if (MIDI.autoEnable) enableMidi();
         tutorialRefresh();
     });
@@ -4173,6 +4256,15 @@ document.addEventListener('DOMContentLoaded', () => {
         clearAllPatches();
         loadPreset('basic');
         presetSelect.value = 'basic';
+    });
+
+    try { state.drift = localStorage.getItem('oscillatorium:drift') !== 'off'; } catch (e) { /* storage not available */ }
+    document.getElementById('btn-drift').addEventListener('click', (e) => {
+        if (!state.isStarted) return;
+        state.drift = !state.drift;
+        try { localStorage.setItem('oscillatorium:drift', state.drift ? 'on' : 'off'); } catch (err) { /* ignore */ }
+        updateDriftButton();
+        e.currentTarget.blur();
     });
 
     document.getElementById('btn-mute').addEventListener('click', (e) => {

@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Oscillatorium - Virtual Modular Synthesizer</title>
-    <meta name="description" content="Oscillatorium 1.11: a virtual modular synthesizer built on the Web Audio API.">
+    <meta name="description" content="Oscillatorium 1.12: a virtual modular synthesizer built on the Web Audio API.">
     <link rel="stylesheet" href="style.css">
     <link rel="manifest" href="manifest.json">
     <link rel="icon" href="favicon.ico" sizes="any">
@@ -43,6 +43,7 @@
                 </div>
 
                 <button id="btn-mute" class="btn" disabled title="Silence the output (the patch keeps running)" aria-pressed="false">MUTE</button>
+                <button id="btn-drift" class="btn" disabled title="Slow random pitch drift of the oscillators, like an analog synth (on/off)" aria-pressed="true">DRIFT ON</button>
                 <button id="btn-save" class="btn" disabled title="Save the patch as a JSON file">SAVE</button>
                 <button id="btn-load" class="btn" disabled title="Load a patch from a JSON file">LOAD</button>
                 <input type="file" id="patch-file" accept=".json,application/json" hidden>
@@ -95,7 +96,7 @@
 
         <div class="app-footer">
             <span>Officina degli Enigmi &ndash; Copyright &copy; 2026 by Alessandro Valli</span>
-            <span>Version 1.11 &middot; GNU GPL v3 &middot; <a href="https://github.com/TagtTheSpellcaster/Oscillatorium" target="_blank" rel="noopener noreferrer">GitHub</a></span>
+            <span>Version 1.12 &middot; GNU GPL v3 &middot; <a href="https://github.com/TagtTheSpellcaster/Oscillatorium" target="_blank" rel="noopener noreferrer">GitHub</a></span>
         </div>
     </div>
 
