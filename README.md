@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.12**
+**Version 1.13**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -35,6 +35,7 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 - Slight random pitch drift of the oscillators, which can be turned off (DRIFT button).
 - Oscillators with four waveforms at once (sine, triangle, sawtooth, square, each with its own level) and hard sync between oscillators.
 - Integrated interactive tutorial with fifteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
+- Fits the screen: when the window is narrower than the rack the whole interface is scaled down (on touch screens also in height, so that nothing needs scrolling). Cables, modules and knobs can be operated by touch; a FULL button switches full screen on and off where the browser allows it.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
 
 ## Running it
@@ -280,6 +281,16 @@ Jacks: **PITCH CV** (out), **GATE OUT**. Connect them to the VCO pitch input and
 | VOLUME | 0 to 1 | 0.7 |
 
 Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds about −66 dBFS.
+
+## Tablets and touch screens
+
+The interface has a fixed size of about 1280 × 1200 px. It is scaled with a single factor, never above 1 and never below 0.35, recalculated when the window or the orientation changes. With a mouse the factor depends on the width only; on touch screens (browsers reporting a coarse pointer) it also depends on the height, so the whole instrument is visible without scrolling. For example, on a screen of 1480 × 920 px the factor is about 0.76, with knobs of about 24 px.
+
+- Cables are drawn by dragging from jack to jack. On touch screens the touch area of a jack is larger than the jack itself, so releasing a little beside the target is enough.
+- On touch screens the page does not scroll or zoom while you operate the instrument, because the whole interface is in view.
+- **FULL** switches the browser to full screen (not offered where the browser does not support it). The installed app (see *Installing as an app*) has no address bar and gains more height; its manifest asks for landscape orientation, and an app installed with an older version must be reinstalled for that setting to apply.
+- Phones: the instrument is not designed for them. The factor would be about 0.3 to 0.5 and the jacks too small to be reached reliably.
+- Not verified: behavior on real devices (touch response, system gestures, iPadOS Safari, Android browsers). The tests use Chromium with emulated touch.
 
 ## Presets
 

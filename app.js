@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.12
+ * Version 1.13
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -47,6 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const state = {
         audioCtx: null,
         isStarted: false,
+        scale: 1, // factor applied to the whole interface so that it fits the screen (see fitToScreen)
         drift: true, // slow random pitch drift of the VCOs (DRIFT button; kept in localStorage, not in patches)
         muted: false, // output muted with the MUTE button (not part of a saved patch)
         octaveOffset: 0, // Keyboard base octave (0 = C4)
@@ -1981,9 +1982,10 @@ document.addEventListener('DOMContentLoaded', () => {
     function getJackCoordinates(jackElement) {
         const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
         const jackRect = jackElement.getBoundingClientRect();
+        // The page may be scaled (state.scale): screen distances are converted to interface pixels
         return {
-            x: jackRect.left + jackRect.width / 2 - svgRect.left,
-            y: jackRect.top + jackRect.height / 2 - svgRect.top
+            x: (jackRect.left + jackRect.width / 2 - svgRect.left) / state.scale,
+            y: (jackRect.top + jackRect.height / 2 - svgRect.top) / state.scale
         };
     }
 
@@ -2172,8 +2174,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // so hover and double-click use this geometric test.
     function findCableAt(clientX, clientY, tolerance = 7) {
         const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
-        const x = clientX - svgRect.left;
-        const y = clientY - svgRect.top;
+        const x = (clientX - svgRect.left) / state.scale;
+        const y = (clientY - svgRect.top) / state.scale;
 
         let bestId = null;
         let bestDist = tolerance;
@@ -2317,8 +2319,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const svgRect = document.getElementById('cable-canvas').getBoundingClientRect();
             state.dragCable.currentPos = {
-                x: e.clientX - svgRect.left,
-                y: e.clientY - svgRect.top
+                x: (e.clientX - svgRect.left) / state.scale,
+                y: (e.clientY - svgRect.top) / state.scale
             };
             requestAnimationFrame(renderCables);
         }
@@ -2437,8 +2439,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const onModuleMove = (moveEv) => {
                 const maxX = Math.max(0, rack.clientWidth - panel.offsetWidth);
                 const maxY = Math.max(0, rack.clientHeight - panel.offsetHeight);
-                const newX = Math.max(0, Math.min(maxX, initialX + moveEv.clientX - startX));
-                const newY = Math.max(0, Math.min(maxY, initialY + moveEv.clientY - startY));
+                const newX = Math.max(0, Math.min(maxX, initialX + (moveEv.clientX - startX) / state.scale));
+                const newY = Math.max(0, Math.min(maxY, initialY + (moveEv.clientY - startY) / state.scale));
                 panel.style.left = `${newX}px`;
                 panel.style.top = `${newY}px`;
                 const slot = nearestSlot(newX + panel.offsetWidth / 2, newY + panel.offsetHeight / 2, panel);
@@ -4294,6 +4296,48 @@ document.addEventListener('DOMContentLoaded', () => {
 
     setupTutorial();
     setupMidi();
+
+    // Fit to the screen: the whole interface is scaled with a single factor (CSS transform).
+    // Widths: always, when the window is narrower than the rack. Heights: only on touch screens
+    // (coarse pointer), where scrolling the page is awkward; with a mouse the page scrolls as before.
+    // The factor is never above 1 and never below 0.35. Pointer coordinates are divided by state.scale.
+    function fitToScreen() {
+        const wrap = document.getElementById('scale-wrap');
+        const chassis = document.getElementById('app-container');
+        if (!wrap || !chassis) return;
+        const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+        const w = chassis.offsetWidth, h = chassis.offsetHeight;
+        const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+        let k = Math.min(1, (vw - 8) / w);
+        if (coarse) k = Math.min(k, (vh - 8) / h);
+        k = Math.max(0.35, Math.floor(k * 1000) / 1000);
+        state.scale = k;
+        chassis.style.transform = k === 1 ? '' : `scale(${k})`;
+        wrap.style.width = `${Math.round(w * k)}px`;
+        wrap.style.height = `${Math.round(h * k)}px`;
+        document.body.classList.toggle('is-scaled', k < 1);
+        if (state.isStarted) renderCables();
+        if (typeof tutorialPlace === 'function' && TUT && TUT.el && TUT.open) tutorialPlace();
+    }
+    window.addEventListener('resize', fitToScreen);
+    if (window.ResizeObserver) new ResizeObserver(() => fitToScreen()).observe(document.getElementById('app-container')); // the interface may change its own size
+    window.addEventListener('orientationchange', () => setTimeout(fitToScreen, 200));
+    fitToScreen();
+
+    // Full screen button (only where the browser offers it)
+    const btnFull = document.getElementById('btn-fullscreen');
+    if (btnFull && document.fullscreenEnabled) {
+        btnFull.hidden = false;
+        btnFull.addEventListener('click', (e) => {
+            if (document.fullscreenElement) document.exitFullscreen();
+            else document.documentElement.requestFullscreen().catch(() => { /* refused by the browser */ });
+            e.currentTarget.blur();
+        });
+        document.addEventListener('fullscreenchange', () => {
+            btnFull.textContent = document.fullscreenElement ? 'EXIT FULL' : 'FULL';
+            setTimeout(fitToScreen, 100);
+        });
+    }
 
     // Redraw cables on window resize
     window.addEventListener('resize', () => {

@@ -624,7 +624,7 @@ body {
 @media (max-width: 1280px) {
     body {
         justify-content: flex-start;
-        padding: 10px;
+        padding: 4px;
     }
 }
 
@@ -1112,3 +1112,34 @@ body {
 
 .select-row .seg-btn,
 .seq-selects .seg-btn { padding: 2px 2px; }
+
+/* ==========================================================================
+   FIT TO SCREEN AND TOUCH
+   ========================================================================== */
+.scale-wrap {
+    position: relative;
+    flex: none;
+}
+
+.scale-wrap > .wooden-chassis {
+    transform-origin: 0 0;
+}
+
+@media (pointer: coarse) {
+    /* While dragging cables, knobs and modules the page must not scroll or zoom */
+    .wooden-chassis {
+        touch-action: none;
+    }
+
+    body {
+        overscroll-behavior: none;
+    }
+
+    /* Larger touch area of the jacks, without changing how they look */
+    .jack::after {
+        content: '';
+        position: absolute;
+        inset: -7px;
+        border-radius: 50%;
+    }
+}
