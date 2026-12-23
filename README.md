@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.8**
+**Version 1.9**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -28,7 +28,7 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 - Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
 - Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
 - Modules can be rearranged in a 7 × 3 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules. The wide SEQUENCER is fixed at the left of the third row (two slots); the other slots of that row are free.
-- Nine presets, including an empty patch (INIT).
+- Ten presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
 - Integrated interactive tutorial with thirteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
@@ -131,11 +131,19 @@ Jack: **NOISE OUT**. White noise has equal energy per frequency; pink noise has 
 
 | Control | Range | Default | Notes |
 |---|---|---|---|
-| TYPE | LOWPASS, HIGHPASS, BANDPASS | LOWPASS | |
+| TYPE | LOWPASS, HIGHPASS, BANDPASS, LADDER 24 | LOWPASS | The first three are 12 dB/octave filters; LADDER 24 is a 24 dB/octave low-pass (see below). |
 | CUTOFF | 20 to 12000 Hz | 1000 | Logarithmic scale. |
-| RESONANCE | 0 to 20 | 1 | |
+| RESONANCE | 0 to 20 | 1 | In LADDER 24 it is the feedback amount; self-oscillation starts at about 19 (maximum 20). |
 
 Jacks: **AUDIO IN**, **CUTOFF CV** (in), **AUDIO OUT**. The CV input moves the cutoff by 2 octaves per unit of CV.
+
+**LADDER 24.** A four-pole low-pass filter inspired by the Moog ladder: 24 dB per octave, resonance obtained by feedback, and a soft saturation at every stage. It is a software model, not a copy of the hardware, and I have not compared it with a real Moog by ear. What to expect from it:
+
+- With RESONANCE at 0 the sound starts to dim well below the CUTOFF value (the −3 dB point is at roughly 0.4 times the cutoff), because four poles are in series. At the same CUTOFF it sounds darker than LOWPASS. The CUTOFF is the frequency at which the filter self-oscillates.
+- Raising RESONANCE boosts the region around the cutoff and, as on the real filter, reduces the low frequencies. At the top of the knob the filter oscillates by itself at the cutoff frequency, with no input needed.
+- Strong signals are saturated slightly, which adds harmonics.
+- CUTOFF CV and the cutoff knob work as in the other types.
+- It is implemented with an AudioWorklet. Browsers allow it only on pages served over HTTPS or from `localhost`; when `index.html` is opened from disk (`file://`) the LADDER 24 option does not appear and everything else works as usual. A patch that uses it loads as LOWPASS there.
 
 ### VCA (amplifier)
 
@@ -270,6 +278,7 @@ Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds abou
 | DUAL VCO | Two oscillators, VCO 2 detuned by 8 cents, balanced in the MIXER and sent to the filter. |
 | FILTER ENVELOPE | ADSR 2 → ATT/OFFSET → VCF cutoff: the filter opens and closes on each note. |
 | NOISE + DELAY | Noise through a band-pass filter, short envelope, then delay: a percussive sound with echo. |
+| MOOG BASS | Two oscillators an octave down (saw and detuned square) through the MIXER, LADDER 24 filter opened by an envelope, a short bass note. |
 | SEQUENCE | SEQUENCER (16 steps, a bass pattern with two rests, 118 BPM, 1/16) driving VCO 1 and ADSR 1, then filter, VCA and delay. Press RUN on the SEQUENCER. |
 | ARPEGGIO | ARPEGGIATOR (UP/DOWN, 1/16, 2 octaves, HOLD ON) driving VCO 1 and ADSR 1, with a short envelope and delay. |
 

@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.8
+ * Version 1.9
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -75,6 +75,86 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (state.audioCtx.state === 'suspended') {
             state.audioCtx.resume();
+        }
+    }
+
+    // --- LADDER FILTER (AudioWorklet) ---
+    // A 4-pole (24 dB/octave) low-pass ladder filter with resonance feedback and a tanh saturation at
+    // the input of every stage. The four one-pole stages are trapezoidal (TPT) integrators, so the
+    // cutoff is accurate right up to high frequencies; the feedback loop is solved with a linear
+    // prediction and the saturation is applied to the stages. Resonance k: 0..4, self-oscillation near 4.
+    // The processor code is loaded through a Blob URL, so no extra file is needed.
+    const LADDER_PROCESSOR = 'oscillatorium-ladder';
+    const LADDER_WORKLET_SRC = `
+    class OscillatoriumLadder extends AudioWorkletProcessor {
+        static get parameterDescriptors() {
+            return [
+                { name: 'cutoff', defaultValue: 1000, minValue: 10, maxValue: 24000, automationRate: 'a-rate' },
+                { name: 'detune', defaultValue: 0, minValue: -48000, maxValue: 48000, automationRate: 'a-rate' },
+                { name: 'resonance', defaultValue: 0.2, minValue: 0, maxValue: 4.5, automationRate: 'k-rate' }
+            ];
+        }
+        constructor() {
+            super();
+            this.s0 = 0; this.s1 = 0; this.s2 = 0; this.s3 = 0;
+        }
+        process(inputs, outputs, parameters) {
+            const output = outputs[0];
+            if (!output || !output.length) return true;
+            const out = output[0];
+            const input = inputs[0];
+            const inp = input && input.length ? input[0] : null;
+            const cutoff = parameters.cutoff, detune = parameters.detune;
+            const k = parameters.resonance[0];
+            const aRate = cutoff.length > 1 || detune.length > 1;
+            const maxF = 0.45 * sampleRate;
+            const DRIVE = 1.0, INV = 1 / DRIVE;
+            let s0 = this.s0, s1 = this.s1, s2 = this.s2, s3 = this.s3;
+            let G = 0, G2 = 0, G4 = 0, H = 0;
+            for (let i = 0; i < out.length; i++) {
+                if (i === 0 || aRate) {
+                    let fc = cutoff[cutoff.length > 1 ? i : 0] * Math.pow(2, detune[detune.length > 1 ? i : 0] / 1200);
+                    if (fc > maxF) fc = maxF; else if (fc < 10) fc = 10;
+                    const g = Math.tan(Math.PI * fc / sampleRate);
+                    G = g / (1 + g); G2 = G * G; G4 = G2 * G2; H = 1 - G;
+                }
+                const x = inp ? inp[i] : 0;
+                // Feedback: y4 for the linear loop (delay-free), then u = x - k * y4
+                const S = H * (G2 * G * s0 + G2 * s1 + G * s2 + s3);
+                const y4lin = (G4 * x + S) / (1 + k * G4);
+                const u = x - k * y4lin;
+                let v = Math.tanh(DRIVE * u) * INV;
+                const y1 = G * v + H * s0; s0 = 2 * y1 - s0;
+                v = Math.tanh(DRIVE * y1) * INV;
+                const y2 = G * v + H * s1; s1 = 2 * y2 - s1;
+                v = Math.tanh(DRIVE * y2) * INV;
+                const y3 = G * v + H * s2; s2 = 2 * y3 - s2;
+                v = Math.tanh(DRIVE * y3) * INV;
+                const y4 = G * v + H * s3; s3 = 2 * y4 - s3;
+                if (y4 !== y4 || y4 > 1e6 || y4 < -1e6) { s0 = s1 = s2 = s3 = 0; out[i] = 0; } else out[i] = y4;
+            }
+            this.s0 = s0; this.s1 = s1; this.s2 = s2; this.s3 = s3;
+            return true;
+        }
+    }
+    registerProcessor('${LADDER_PROCESSOR}', OscillatoriumLadder);
+    `;
+
+    // Loads the processor into the AudioContext. If the browser has no AudioWorklet (or loading fails)
+    // the LADDER option simply does not appear in the VCF.
+    async function loadLadderWorklet() {
+        state.ladderReady = false;
+        try {
+            if (!state.audioCtx || !state.audioCtx.audioWorklet || typeof AudioWorkletNode === 'undefined') return;
+            const url = URL.createObjectURL(new Blob([LADDER_WORKLET_SRC], { type: 'text/javascript' }));
+            try {
+                await state.audioCtx.audioWorklet.addModule(url);
+                state.ladderReady = true;
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        } catch (e) {
+            console.warn('Ladder filter not available:', e);
         }
     }
 
@@ -421,9 +501,19 @@ document.addEventListener('DOMContentLoaded', () => {
             this.cvGain.gain.value = 2400; // Filter modulation sensitivity in cents
             this.cvGain.connect(this.filter.detune);
 
-            this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.filter);
+            // The jacks are fixed gain nodes; the active filter (biquad or ladder) sits between them
+            this.inNode = state.audioCtx.createGain();
+            this.outNode = state.audioCtx.createGain();
+            this.active = this.filter;
+            this.inNode.connect(this.filter);
+            this.filter.connect(this.outNode);
+            this.ladder = null;          // AudioWorkletNode, created the first time LADDER is selected
+            this.cutoffValue = 1000;
+            this.resonanceValue = 1;
+
+            this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.inNode);
             this.registerJack('cvCutoff', 'CUTOFF CV', CONFIG.jackTypes.CV_IN, this.cvGain);
-            this.registerJack('audioOut', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.filter);
+            this.registerJack('audioOut', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.outNode);
 
             this.render();
         }
@@ -443,18 +533,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 <option value="lowpass">LOWPASS</option>
                 <option value="highpass">HIGHPASS</option>
                 <option value="bandpass">BANDPASS</option>
+                ${state.ladderReady ? '<option value="ladder">LADDER 24</option>' : ''}
             `;
-            select.addEventListener('change', (e) => { this.filter.type = e.target.value; });
-            this.registerSelectControl('TYPE', select, 'lowpass', (v) => { this.filter.type = v; });
+            select.addEventListener('change', (e) => this.setType(e.target.value));
+            this.registerSelectControl('TYPE', select, 'lowpass', (v) => this.setType(v));
             typeGroup.appendChild(select);
             content.appendChild(typeGroup);
 
             // Cutoff & Resonance Knobs
             const knobCutoff = this.createKnobElement('CUTOFF', 20, 12000, 1000, 1, (val) => {
+                this.cutoffValue = val;
                 this.filter.frequency.setValueAtTime(val, state.audioCtx.currentTime);
+                if (this.ladder) this.ladder.parameters.get('cutoff').setValueAtTime(val, state.audioCtx.currentTime);
             }, 'log');
             const knobRes = this.createKnobElement('RESONANCE', 0, 20, 1, 0.1, (val) => {
+                this.resonanceValue = val;
                 this.filter.Q.setValueAtTime(val, state.audioCtx.currentTime);
+                if (this.ladder) this.ladder.parameters.get('resonance').setValueAtTime(VCFModule.ladderResonance(val), state.audioCtx.currentTime);
             });
 
             content.appendChild(knobCutoff);
@@ -474,6 +569,40 @@ document.addEventListener('DOMContentLoaded', () => {
             content.appendChild(jacksRow2);
 
             panel.appendChild(content);
+        }
+
+        // RESONANCE knob (0..20) -> ladder feedback (0..4.2); 4 is the self-oscillation threshold
+        static ladderResonance(knob) { return knob * 0.21; }
+
+        // Selects the filter type; 'ladder' switches to the 24 dB/octave ladder filter
+        setType(type) {
+            const ctx = state.audioCtx;
+            if (type === 'ladder') {
+                if (!state.ladderReady) return;
+                if (!this.ladder) {
+                    this.ladder = new AudioWorkletNode(ctx, LADDER_PROCESSOR, {
+                        numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+                        channelCount: 1, channelCountMode: 'explicit'
+                    });
+                    this.cvGain.connect(this.ladder.parameters.get('detune'));
+                }
+                this.ladder.parameters.get('cutoff').setValueAtTime(this.cutoffValue, ctx.currentTime);
+                this.ladder.parameters.get('resonance').setValueAtTime(VCFModule.ladderResonance(this.resonanceValue), ctx.currentTime);
+                this.route(this.ladder);
+            } else {
+                this.filter.type = type;
+                this.route(this.filter);
+            }
+        }
+
+        // Puts the given node between the input and the output of the module
+        route(node) {
+            if (this.active === node) return;
+            this.inNode.disconnect(this.active);
+            this.active.disconnect(this.outNode);
+            this.inNode.connect(node);
+            node.connect(this.outNode);
+            this.active = node;
         }
     }
 
@@ -2552,6 +2681,37 @@ document.addEventListener('DOMContentLoaded', () => {
             state.modules['dly1'].setControl('TIME (MS)', 380);
             state.modules['dly1'].setControl('MIX', 0.2);
         }
+        else if (name === 'moog-bass') {
+            // MOOG BASS: two oscillators an octave down through the MIXER, ladder filter opened by an envelope
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'pitchOut', 'vco2', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('kbd1', 'gateOut', 'adsr2', 'gateIn');
+            connectPatch('vco1', 'audioOut', 'mix1', 'in1');
+            connectPatch('vco2', 'audioOut', 'mix1', 'in2');
+            connectPatch('mix1', 'out', 'vcf1', 'audioIn');
+            connectPatch('adsr2', 'envOut', 'vcf1', 'cvCutoff');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+            state.modules['vco1'].setControl('OCTAVE', -1);
+            state.modules['vco2'].setControl('OCTAVE', -1);
+            state.modules['vco2'].setControl('WAVEFORM', 'square');
+            state.modules['vco2'].setControl('DETUNE', 7);
+            state.modules['mix1'].setControl('LEVEL 1', 0.6);
+            state.modules['mix1'].setControl('LEVEL 2', 0.5);
+            state.modules['vcf1'].setControl('TYPE', 'ladder'); // not offered (stays LOWPASS) without AudioWorklet
+            state.modules['vcf1'].setControl('CUTOFF', 220);
+            state.modules['vcf1'].setControl('RESONANCE', 9);
+            state.modules['adsr1'].setControl('ATTACK', 0.003);
+            state.modules['adsr1'].setControl('DECAY', 0.3);
+            state.modules['adsr1'].setControl('SUSTAIN', 0.8);
+            state.modules['adsr1'].setControl('RELEASE', 0.12);
+            state.modules['adsr2'].setControl('ATTACK', 0.002);
+            state.modules['adsr2'].setControl('DECAY', 0.25);
+            state.modules['adsr2'].setControl('SUSTAIN', 0.15);
+            state.modules['adsr2'].setControl('RELEASE', 0.2);
+        }
         // INIT = no cables connected
     }
 
@@ -2731,6 +2891,8 @@ document.addEventListener('DOMContentLoaded', () => {
           text: 'A unit of pitch: 100 cents are a semitone and 1200 cents an octave.' },
         { id: 'detune', match: ['detune'], title: 'Detune',
           text: 'A small deliberate error in tuning. Two oscillators slightly detuned beat against each other, which thickens the sound.' },
+        { id: 'ladder', match: ['ladder'], title: 'Ladder filter',
+          text: 'A filter made of four identical stages in series with feedback from the last to the first, as in the Moog synthesizers. It attenuates 24 dB per octave and its resonance can make it oscillate on its own.' },
         { id: 'filter', match: ['filters?'], title: 'Filter',
           text: 'A module that attenuates part of the frequency spectrum of a sound.' },
         { id: 'cutoff', match: ['cutoff'], title: 'Cutoff',
@@ -3701,8 +3863,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const btnReset = document.getElementById('btn-reset');
     const presetSelect = document.getElementById('preset-select');
 
-    btnStart.addEventListener('click', () => {
+    btnStart.addEventListener('click', async () => {
+        btnStart.disabled = true; // avoids a second click while the ladder filter code is loading
         initAudioContext();
+        await loadLadderWorklet();
         state.isStarted = true;
 
         // Initialize audio modules
