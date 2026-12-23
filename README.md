@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.13**
+**Version 1.14**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -28,6 +28,7 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 - Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
 - Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
 - Modules can be rearranged in a 7 × 3 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules. The wide SEQUENCER is fixed at the left of the third row (two slots); the other slots of that row are free.
+- Exponential or linear envelopes (CURVE on each ADSR) and selectable note priority (last, lowest or highest key).
 - Twelve presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
@@ -174,8 +175,15 @@ Gain = INITIAL GAIN + CV × CV AMOUNT, limited between 0 and 1. Jacks: **AUDIO I
 | DECAY | 0.01 to 3 s | 0.2 |
 | SUSTAIN | 0 to 1 | 0.5 |
 | RELEASE | 0.01 to 5 s | 0.5 |
+| CURVE | EXP, LIN | EXP |
 
 Jacks: **GATE IN**, **ENV OUT** (CV, 0 to 1).
+
+**CURVE.** With **EXP** the stages follow the exponential curves of the capacitor circuits of analog envelopes; with **LIN** they are straight ramps (the behaviour of versions up to 1.13).
+- *Attack*: the envelope charges towards a level above the peak (1.3) and is cut when it reaches 1 after exactly ATTACK seconds: it rises fast at first and slows near the top.
+- *Decay* and *release*: the level approaches its target (SUSTAIN, or 0) exponentially, with a time constant of one quarter of the set time, so after DECAY or RELEASE seconds about 98 % of the distance has been covered. The remaining 2 % is not cut: the tail goes on getting smaller. On a loud note, the last part of a long release is therefore nearly inaudible, and a release set to 2 s sounds shorter than a linear one of 2 s.
+- The envelope can be retriggered during a stage: it starts again from its current level, without a jump.
+- Patches saved before version 1.14 have no CURVE and load with EXP, so their envelopes sound a little different; set CURVE to LIN on the ADSR modules to get the old shape back.
 
 ### LFO
 
@@ -216,12 +224,18 @@ Sends the pitch of the held key and the gate, plus the modulation wheel. Jacks: 
 |---|---|---|
 | MOD WHEEL | 0 to 1 | 0 |
 | GLIDE (S) | 0 to 1.5 s | 0 |
+| NOTE PRIORITY | LAST, LOW, HIGH | LAST |
 
 **MOD WHEEL** is a constant CV from 0 to 1 on the MOD CV jack. It is a knob on the panel, mirrored by the MOD wheel next to the keyboard, and is also driven by the modulation wheel (CC 1) of a MIDI keyboard. Useful destinations: **CUTOFF CV** of the VCF (at 1 the cutoff rises by two octaves), **AMOUNT CV** of the LFO (vibrato whose depth you control), the CV input of ATT/OFFSET to scale it. Like a physical mod wheel it does not spring back; use a double click to reset it to 0.
 
 **GLIDE (S)** is the portamento: the time the pitch takes to slide from one note to the next (0 = off, each note starts at once). The slide is linear in pitch, so it lasts the same time whatever the interval. As on a Minimoog, the slide always starts from the previous note, even if that key has already been released, so the first note after a pause also slides from the last one played. It acts on the PITCH CV of the KEYBOARD only: the ARPEGGIATOR and the SEQUENCER do not glide. Pitch bend does not interrupt a glide.
 
- The gate can be connected to several inputs at once. With several keys held, the last pressed note sounds; releasing it returns to the previous held key without retriggering the envelope.
+**NOTE PRIORITY** decides which key sounds when several are held, as the output is monophonic:
+- **LAST**: the last key pressed (each new key retriggers the envelope).
+- **LOW**: the lowest held key. A key lower than all the held ones takes over and retriggers the envelope; a key higher than the lowest one is ignored (no new sound, no retrigger).
+- **HIGH**: the same, with the highest key.
+
+When the sounding key is released while others are held, the pitch passes to the one that wins by priority, without retriggering the envelope (legato); releasing a key that was not sounding changes nothing. The priority applies to the computer keyboard, the on-screen keyboard, touch and MIDI. The ARPEGGIATOR always uses all the held keys; the SEQUENCER transposition follows the sounding key. The default is LAST, as in the previous versions; I believe the Minimoog Model D uses low-note priority, but I have not verified it. The gate can be connected to several inputs at once.
 
 ### MIXER
 
@@ -362,7 +376,7 @@ Press **ENABLE MIDI** (available after START SYNTH) and allow MIDI access in the
 | Modulation wheel (CC 1) | Sets the MOD WHEEL knob of KEYBOARD (0 to 1). |
 | All Notes Off, All Sound Off | Releases the held notes. |
 
-Everything else is ignored, including **velocity**, the sustain pedal and system messages. The synth is monophonic like the rest of the keyboard: the last note played sounds, and releasing it returns to the previous held key.
+Everything else is ignored, including **velocity**, the sustain pedal and system messages. The synth is monophonic like the rest of the keyboard: which note sounds when several are held depends on NOTE PRIORITY (LAST by default), and releasing the sounding note passes to the next one by priority.
 
 - **Device:** *All inputs* or one input. **Channel:** *Omni* or 1 to 16.
 - If the selected device is unplugged, held notes are released and the menu returns to *All inputs*.

@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.13
+ * Version 1.14
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -871,6 +871,7 @@ document.addEventListener('DOMContentLoaded', () => {
             this.decay = 0.2;
             this.sustain = 0.5;
             this.release = 0.5;
+            this.curve = 'exp'; // 'exp' = exponential stages (RC circuit of analog envelopes), 'lin' = straight ramps
 
             // The module generates a DC constant (value 1) whose amplitude is modulated by the envelope profile
             this.constantSource = state.audioCtx.createConstantSource();
@@ -907,6 +908,17 @@ document.addEventListener('DOMContentLoaded', () => {
             [knobA, knobD, knobS, knobR].forEach(k => knobGrid.appendChild(k));
             content.appendChild(knobGrid);
 
+            const curveGroup = document.createElement('div');
+            curveGroup.className = 'control-group';
+            curveGroup.innerHTML = '<span class="control-label">CURVE</span>';
+            const curveSelect = document.createElement('select');
+            curveSelect.className = 'module-select';
+            curveSelect.innerHTML = '<option value="exp">EXP</option><option value="lin">LIN</option>';
+            curveSelect.addEventListener('change', (e) => { this.curve = e.target.value; });
+            this.registerSelectControl('CURVE', curveSelect, 'exp', (v) => { this.curve = v; });
+            curveGroup.appendChild(this.segmented(curveSelect, 'CURVE'));
+            content.appendChild(curveGroup);
+
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
             jacksRow.appendChild(this.createJackElement('gateIn'));
@@ -919,18 +931,38 @@ document.addEventListener('DOMContentLoaded', () => {
         handleGate(active) {
             const now = state.audioCtx.currentTime;
             const param = this.envGain.gain;
+            const v0 = param.value; // current level, also when a stage is still running
             param.cancelScheduledValues(now);
+            param.setValueAtTime(v0, now);
+            const A = Math.max(0.005, this.attack);
 
+            if (this.curve === 'lin') {
+                if (active) {
+                    param.linearRampToValueAtTime(1.0, now + A);
+                    param.linearRampToValueAtTime(this.sustain, now + A + Math.max(0.005, this.decay));
+                } else {
+                    param.linearRampToValueAtTime(0.0, now + Math.max(0.005, this.release));
+                }
+                return;
+            }
+
+            // Exponential stages, like the capacitor charge and discharge of analog envelopes.
+            // Attack: charge towards a level above the peak (1.3), cut when the peak (1) is reached after
+            // exactly ATTACK seconds, so the attack is fast at first and slows near the top.
+            // Decay and release: exponential approach to the target; DECAY and RELEASE are the times
+            // to cover about 98 % of the distance (time constant = time / 4).
             if (active) {
-                // Attack Phase
-                param.setValueAtTime(param.value, now);
-                param.linearRampToValueAtTime(1.0, now + Math.max(0.005, this.attack));
-                // Decay to Sustain Phase
-                param.linearRampToValueAtTime(this.sustain, now + Math.max(0.005, this.attack) + Math.max(0.005, this.decay));
+                if (v0 < 1) {
+                    const T = 1.3;
+                    const tau = -A / Math.log((T - 1) / (T - v0));
+                    param.setTargetAtTime(T, now, tau);
+                    param.setValueAtTime(1.0, now + A);
+                } else {
+                    param.setValueAtTime(1.0, now);
+                }
+                param.setTargetAtTime(this.sustain, now + A, Math.max(0.005, this.decay) / 4);
             } else {
-                // Release Phase
-                param.setValueAtTime(param.value, now);
-                param.linearRampToValueAtTime(0.0, now + Math.max(0.005, this.release));
+                param.setTargetAtTime(0.0, now, Math.max(0.01, this.release) / 4);
             }
         }
     }
@@ -1363,6 +1395,7 @@ document.addEventListener('DOMContentLoaded', () => {
             this.noteIndex = 0;
             this.bend = 0;
             this.glide = 0; // portamento time in seconds (0 = off)
+            this.priority = 'last'; // which held key sounds: 'last' pressed, 'low'est, 'high'est
             this.cvPitchSource.start();
 
             // Pitch bend is a separate constant, summed with the (possibly gliding) note pitch,
@@ -1424,6 +1457,18 @@ document.addEventListener('DOMContentLoaded', () => {
             knobGrid.appendChild(this.createKnobElement('GLIDE (S)', 0, 1.5, 0, 0.01, (val) => { this.glide = val; }));
             content.appendChild(knobGrid);
 
+            // Note priority (the keyboard is monophonic): with several keys held, which one sounds
+            const prioGroup = document.createElement('div');
+            prioGroup.className = 'control-group';
+            prioGroup.innerHTML = '<span class="control-label">NOTE PRIORITY</span>';
+            const prioSelect = document.createElement('select');
+            prioSelect.className = 'module-select';
+            prioSelect.innerHTML = '<option value="last">LAST</option><option value="low">LOW</option><option value="high">HIGH</option>';
+            prioSelect.addEventListener('change', (e) => { this.priority = e.target.value; });
+            this.registerSelectControl('NOTE PRIORITY', prioSelect, 'last', (v) => { this.priority = v; });
+            prioGroup.appendChild(this.segmented(prioSelect, 'NOTE PRIORITY'));
+            content.appendChild(prioGroup);
+
             const jacksRow = document.createElement('div');
             jacksRow.className = 'jacks-row';
             jacksRow.appendChild(this.createJackElement('pitchOut'));
@@ -1457,6 +1502,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (arp) arp.applyPitch();
             const seq = state.modules['seq1'];
             if (seq && seq.running) seq.applyPitch();
+        }
+
+        // The held key that sounds, by note priority (held = state.activeNotes, in the order pressed)
+        pickNote(held) {
+            const notes = Array.from(held);
+            if (notes.length === 0) return null;
+            if (this.priority === 'low') return Math.min(...notes);
+            if (this.priority === 'high') return Math.max(...notes);
+            return notes[notes.length - 1];
         }
 
         playNote(noteIndex) {
@@ -2725,15 +2779,17 @@ document.addEventListener('DOMContentLoaded', () => {
         state.activeNotes.add(noteIndex);
         highlightKey(noteIndex, true);
 
-        const calculatedIndex = noteIndex + (state.octaveOffset * 12);
         const kbdModule = state.modules['kbd1'];
-        if (kbdModule) {
-            kbdModule.playNote(calculatedIndex);
+        // With LOW or HIGH priority a key that does not win over the keys already held changes nothing
+        const winner = kbdModule ? kbdModule.pickNote(state.activeNotes) : noteIndex;
+        if (kbdModule && winner === noteIndex) {
+            state.soundingNote = noteIndex;
+            kbdModule.playNote(noteIndex + (state.octaveOffset * 12));
         }
         const arp = state.modules['arp1'];
         if (arp) arp.noteOn(noteIndex);
         const seq = state.modules['seq1'];
-        if (seq) seq.keyOn(noteIndex);
+        if (seq && winner === noteIndex) seq.keyOn(noteIndex);
     }
 
     function triggerNoteOff(noteIndex) {
@@ -2749,11 +2805,17 @@ document.addEventListener('DOMContentLoaded', () => {
             if (kbdModule) {
                 kbdModule.stopNote();
             }
-        } else {
-            // Held notes remain: the pitch returns to the last pressed among them, without a new gate (legato)
+        } else if (noteIndex === state.soundingNote) {
+            // The sounding key was released but others are held: the pitch passes to the one that wins by
+            // priority, without a new gate (legato). Releasing a key that was not sounding changes nothing.
             const kbdModule = state.modules['kbd1'];
-            const lastHeld = Array.from(state.activeNotes).pop();
-            if (kbdModule) kbdModule.setPitch(lastHeld + state.octaveOffset * 12);
+            const next = kbdModule ? kbdModule.pickNote(state.activeNotes) : null;
+            if (kbdModule && next !== null) {
+                state.soundingNote = next;
+                kbdModule.setPitch(next + state.octaveOffset * 12);
+                const seq = state.modules['seq1'];
+                if (seq) seq.keyOn(next);
+            }
         }
     }
 
@@ -3180,7 +3242,7 @@ document.addEventListener('DOMContentLoaded', () => {
         { id: 'lfo', cs: true, match: ['LFO'], title: 'LFO – Low-Frequency Oscillator',
           text: 'An oscillator too slow to be heard as a note (here 0.1 to 20 Hz). It is used as a control voltage to make something move periodically: pitch (vibrato), cutoff (wah) and so on.' },
         { id: 'adsr', cs: true, match: ['ADSR'], title: 'ADSR – Attack, Decay, Sustain, Release',
-          text: 'An envelope generator. When a key goes down it outputs a control voltage that rises (attack), falls (decay) to a held level (sustain) and, when the key is released, returns to zero (release).' },
+          text: 'An envelope generator. When a key goes down it outputs a control voltage that rises (attack), falls (decay) to a held level (sustain) and, when the key is released, returns to zero (release). Its curves are exponential, like those of analog circuits (CURVE selects straight ramps instead).' },
         { id: 'cv', cs: true, match: ['CV'], title: 'CV – Control Voltage',
           text: 'A signal that carries no sound: it controls a parameter of another module, such as pitch, cutoff or volume.' },
         { id: 'gate', match: ['gate'], title: 'Gate',
@@ -3194,7 +3256,7 @@ document.addEventListener('DOMContentLoaded', () => {
         { id: 'sustain', cs: true, match: ['SUSTAIN'], title: 'Sustain',
           text: 'The level the envelope holds as long as the key is down. It is a level, not a time.' },
         { id: 'release', cs: true, match: ['RELEASE'], title: 'Release',
-          text: 'Time the envelope takes to fall to zero after the key is released: the tail of the note.' },
+          text: 'Time the envelope takes to fall to zero after the key is released: the tail of the note. With the exponential curve it is the time to cover about 98 % of the fall.' },
         { id: 'oscillator', match: ['oscillators?', 'oscillates?'], title: 'Oscillator',
           text: 'A circuit that produces a repeating wave. Fast ones make audible notes (see VCO); slow ones are used for control (see LFO).' },
         { id: 'waveform', match: ['waveforms?'], title: 'Waveform',
@@ -3537,7 +3599,7 @@ document.addEventListener('DOMContentLoaded', () => {
                        <li><b>TEMPO (BPM)</b> and <b>RATE</b>: speed, and the note value of each step (1/4, 1/8, 1/16).</li>
                        <li><b>STEPS</b>: how many steps are played (1 to 16); the others are dimmed.</li>
                        <li><b>GATE LEN</b>: how long each note is held inside its step.</li>
-                       <li><b>KEY TRANSPOSE</b>: with ON, the last key you press on the keyboard transposes the whole pattern (C4 = no change).</li>
+                       <li><b>KEY TRANSPOSE</b>: with ON, the key that sounds on the keyboard (by default the last one you press) transposes the whole pattern (C4 = no change).</li>
                      </ul>
                      <p>The SEQUENCE preset is a complete example: load it and press RUN.</p>` }
             ]
@@ -3566,7 +3628,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     `<ul>
                        <li><b>VCO 1, VCO 2</b>: oscillators with four waveforms at once (SINE, TRI, SAW, SQR levels). Inputs: PITCH CV, MOD CV (vibrato), SYNC IN. Outputs: AUDIO OUT, SYNC OUT. Both have a slight random pitch drift unless DRIFT is off in the top bar.</li>
                        <li><b>NOISE</b>: white or pink noise.</li>
-                       <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys, plus MOD CV from the MOD WHEEL.</li>
+                       <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys, plus MOD CV from the MOD WHEEL. NOTE PRIORITY chooses which key sounds when several are held (last, lowest or highest).</li>
                      </ul>` },
                 { title: 'Control', text:
                     `<ul>
