@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.21**
+**Version 1.22**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -36,7 +36,7 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 - Choices among a few options (filter type, LFO wave, arpeggiator pattern...) are made with buttons, not drop-down menus.
 - Slight random pitch drift of the oscillators, which can be turned off (DRIFT button).
 - Oscillators with four waveforms at once (sine, triangle, sawtooth, square, each with its own level) and hard sync between oscillators.
-- Integrated interactive tutorial with sixteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
+- Integrated interactive tutorial with nineteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
 - Fits the screen: when the window is narrower than the rack the whole interface is scaled down (on touch screens also in height, so that nothing needs scrolling). In landscape on wide screens the modules are arranged on 2 rows instead of 3. Cables, modules and knobs can be operated by touch; a FULL button switches full screen on and off where the browser allows it.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
 
@@ -52,7 +52,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 
 1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
 2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
-3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 15 lists what to check.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. The following ones cover waveform mix (8), oscillator sync (9), pulse width and key tracking (10), the arpeggiator (11), the sequencer (12), the modulation wheel (13), envelope curves (14), note priority and glissando (15) and VCO 3 as an LFO (16); 17 is a read-only module guide. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 18 lists what to check.
 4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
 
 ## User interface

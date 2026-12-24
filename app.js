@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.21
+ * Version 1.22
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -3623,6 +3623,14 @@ document.addEventListener('DOMContentLoaded', () => {
           text: 'A step with no note: the gate stays off and the sequencer is silent for that step.' },
         { id: 'arpeggiator', match: ['arpeggiator', 'arpeggio'], title: 'Arpeggiator',
           text: 'Plays the notes of a chord one after another, in a repeating pattern, instead of all at once.' },
+        { id: 'notepriority', match: ['note priority'], title: 'Note priority',
+          text: 'The rule that chooses which key sounds when several are held on a monophonic keyboard: the last one pressed, the lowest or the highest.' },
+        { id: 'legato', match: ['legato'], title: 'Legato',
+          text: 'Playing notes joined, with a new key pressed before the previous one is released. Here the pitch changes without a new gate, so the envelope is not restarted.' },
+        { id: 'portamento', match: ['portamento'], title: 'Portamento (glide)',
+          text: 'The pitch slides from one note to the next instead of jumping. Set with the GLIDE (S) knob of KEYBOARD.' },
+        { id: 'glissando', match: ['glissando'], title: 'Glissando',
+          text: 'Sliding over the keys so that each one sounds in turn. On the on-screen keyboard: hold the mouse button or a finger down and move.' },
         { id: 'hold', cs: true, match: ['HOLD'], title: 'Hold (arpeggiator)',
           text: 'When on, the notes keep sounding after the keys are released, and new keys are added. Switching it off clears them.' }
     ];
@@ -3938,6 +3946,63 @@ document.addEventListener('DOMContentLoaded', () => {
                   need: [['lfo1', 'out', 'vco1', 'cvMod'], ['kbd1', 'modOut', 'lfo1', 'cvAmount']], text:
                     `<p>Connect <b>LFO OUT</b> to <b>MOD CV</b> of VCO 1 and <b>MOD CV</b> of KEYBOARD to <b>AMOUNT CV</b> of the LFO. Set the LFO <b>AMOUNT</b> knob to 0 and <b>RATE</b> to about 5.</p>
                      <p>The wheel is now added to the LFO amount: with the wheel at 0 there is no vibrato, and it grows as you raise it. This is the usual way a synth gives vibrato under the player's control.</p>` }
+            ]
+        },
+        {
+            title: 'Envelope curves',
+            summary: 'Exponential or linear: how the CURVE switch changes the envelope.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'Two shapes', focus: ['adsr1'], play: true, text:
+                    `<p>Each ADSR has a <b>CURVE</b> switch: <b>EXP</b> (exponential, the default) and <b>LIN</b> (linear). Set <b>ATTACK</b> to about 1 s and <b>RELEASE</b> to about 2 s, then play and release a note with each setting.</p>
+                     <p>With <b>LIN</b> the level changes at a constant rate: it rises in a straight line and falls in a straight line. With <b>EXP</b> it changes quickly at first and slowly towards the end of each stage, like the charge and discharge of a capacitor in an analog envelope generator: the attack is fast at the start and slows near the peak, and the release drops fast and then leaves a long, quiet tail.</p>` },
+                { title: 'What the times mean', focus: ['adsr1'], text:
+                    `<p>In <b>LIN</b> the times are the duration of each ramp. In <b>EXP</b> the <b>ATTACK</b> is still the exact time to reach the peak, but <b>DECAY</b> and <b>RELEASE</b> are the time needed to cover about 98 % of the distance towards the target; the last part of the curve takes longer, which is why an exponential release seems to linger.</p>
+                     <p>With very short times (a few milliseconds) the two curves are practically indistinguishable; the difference is clearest with times above a few tenths of a second.</p>` },
+                { title: 'On the filter too', focus: ['adsr2', 'vcf1'],
+                  need: [['kbd1', 'gateOut', 'adsr2', 'gateIn'], ['adsr2', 'envOut', 'att1', 'inA'], ['att1', 'outA', 'vcf1', 'cvCutoff']], play: true, text:
+                    `<p>Connect <b>GATE OUT</b> of KEYBOARD to <b>GATE IN</b> of ADSR 2, <b>ENV OUT</b> of ADSR 2 to <b>IN A</b> of ATT/OFFSET and <b>OUT A</b> to <b>CUTOFF CV</b> of the VCF (the same as in the lesson on the filter envelope). Set the VCF <b>CUTOFF</b> to about 280, <b>RESONANCE</b> to about 6, and on ADSR 2 <b>ATTACK</b> 0.01, <b>DECAY</b> 0.8, <b>SUSTAIN</b> 0.1.</p>
+                     <p>Each ADSR has its own CURVE: switch ADSR 2 between EXP and LIN and listen to how the filter closes after the attack. It is independent of the curve of ADSR 1 on the volume.</p>` }
+            ]
+        },
+        {
+            title: 'Note priority and glissando',
+            summary: 'Which key sounds when several are held, legato, glide and sliding over the keys.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'One note at a time', focus: ['kbd1'], play: true, text:
+                    `<p>The synth is monophonic: only one pitch sounds at a time. When you hold several keys, <b>NOTE PRIORITY</b> on KEYBOARD decides which one is heard: <b>LAST</b> (the most recent key, the default), <b>LOW</b> (the lowest key) or <b>HIGH</b> (the highest).</p>
+                     <p>The original Minimoog Model D has a low-note priority keyboard with a single trigger; the 2016 reissue lets you choose the priority.</p>` },
+                { title: 'Try the three priorities', focus: ['kbd1'], play: true, text:
+                    `<p>With the computer keyboard, hold <b>A</b> (C) and, while holding it, press <b>D</b> (E). With <b>LAST</b> you hear E, with <b>LOW</b> you keep hearing C, with <b>HIGH</b> you hear E. Change NOTE PRIORITY and repeat.</p>
+                     <p>Now release the key that is sounding while the other is still held. The pitch passes to the other key <i>without a new attack</i> of the envelope: this is called <b>legato</b>. Releasing a key that was not sounding changes nothing.</p>` },
+                { title: 'Legato and glide', focus: ['kbd1'], play: true, text:
+                    `<p>The <b>GLIDE (S)</b> knob of KEYBOARD adds <b>portamento</b>: the pitch slides from one note to the next in the time you set (a constant time, whatever the interval). Set it to about 0.2 s, hold a key and add another: the pitch glides.</p>
+                     <p>Legato passages (the previous step) are the most natural use of glide, because the envelope is not restarted between the notes.</p>` },
+                { title: 'Glissando on the keys', focus: ['kbd1'], play: true, text:
+                    `<p>On the on-screen keyboard you can hold the mouse button (or a finger) down and <b>slide</b> over the keys: each key you cross sounds in turn. The new key is pressed before the old one is released, as a finger does on a physical keyboard, so the result depends on the priority:</p>
+                     <ul>
+                       <li><b>LAST</b>: every key crossed sounds with a new attack, going up and going down.</li>
+                       <li><b>LOW</b>: going down every key has a new attack; going up only the first one is attacked and the pitch then passes from key to key in legato.</li>
+                       <li><b>HIGH</b>: the opposite of LOW.</li>
+                     </ul>
+                     <p>Try the three priorities, with and without GLIDE. Sliding works only on the on-screen keyboard, not with the computer keys.</p>` }
+            ]
+        },
+        {
+            title: 'VCO 3 as an LFO',
+            summary: 'The LOW range of VCO 3 and its CV OUT jack.',
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'The LOW range', focus: ['vco3'], text:
+                    `<p>VCO 3 is the only oscillator with a <b>RANGE</b> switch. In <b>AUDIO</b> it is a normal VCO. In <b>LOW</b> its frequency is six octaves lower: about 4 Hz with OCTAVE 0, and from about 1 Hz (OCTAVE −2) to about 16 Hz (OCTAVE +2). That is the range of an LFO.</p>
+                     <p>In LOW the <b>DETUNE</b> knob acts twelve times stronger (up to ±600 cents), so it works as a fine adjustment of the rate. The four waveform levels (SINE, TRI, SAW, SQR) and PULSE W are the same as in audio.</p>` },
+                { title: 'CV OUT → MOD CV', focus: ['vco3', 'vco1'], need: [['vco3', 'cvOut', 'vco1', 'cvMod']], play: true, text:
+                    `<p>Set VCO 3 to <b>LOW</b>, with <b>SINE</b> at 1 and the other levels at 0. Connect <b>CV OUT</b> of VCO 3 to <b>MOD CV</b> of VCO 1, set <b>MOD DEPTH (CENT)</b> of VCO 1 to about 40 and play a note: it is a vibrato, like the one made with the LFO module.</p>
+                     <p><b>CV OUT</b> carries the same signal as AUDIO OUT, on a jack that can be cabled to CV inputs. Its amplitude is about ±0.8 and there is no AMOUNT knob: the depth is set on the destination (MOD DEPTH) or with ATT/OFFSET.</p>` },
+                { title: 'Rate and shape', focus: ['vco3'], play: true, text:
+                    `<p>Change <b>OCTAVE</b> and <b>DETUNE</b> of VCO 3 to change the speed of the vibrato, and mix <b>TRI</b>, <b>SAW</b> or <b>SQR</b> to change its shape (a sawtooth gives a ramp, a square an alternation between two pitches).</p>
+                     <p>Unlike the LFO module, VCO 3 does not show its rate in Hz, but it has several waveforms at once, and its CV OUT can go to any CV input (CUTOFF CV through ATT/OFFSET, PWM CV...). The <b>OSC 3 AS LFO</b> preset loads this patch.</p>` }
             ]
         },
         {
