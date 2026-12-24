@@ -39,8 +39,8 @@ body {
    VINTAGE WOODEN CHASSIS
    ========================================================================== */
 .wooden-chassis {
-    width: 1280px;
-    min-width: 1280px;
+    width: var(--chassis-w, 1280px);
+    min-width: var(--chassis-w, 1280px);
     background: var(--wood-bg);
     background-image: 
         linear-gradient(90deg, rgba(0,0,0,0.4) 0%, transparent 5%, transparent 95%, rgba(0,0,0,0.4) 100%),
@@ -173,7 +173,7 @@ body {
 .rack-viewport {
     position: relative;
     width: 100%;
-    height: 870px; /* three rows of 260 px modules + 30 px between them for the cables */
+    height: var(--rack-h, 870px); /* 290 px per row: 260 px modules + 30 px between rows for the cables (set by app.js) */
     background: #111;
     border: 3px solid #000;
     border-radius: 4px;
@@ -498,6 +498,7 @@ body {
 .keyboard-body {
     display: flex;
     align-items: stretch;
+    justify-content: center; /* centred when the chassis is wider (wide layout) */
 }
 
 /* Wooden end blocks on both sides of the keys; the left one holds the wheels */
@@ -565,7 +566,7 @@ body {
 .virtual-keyboard {
     position: relative;
     height: 114px;
-    flex: 0 0 900px; /* 14 white keys of about 64 px */
+    flex: 0 0 900px; /* 14 white keys of about 64 px; app.js sets the width for 3 octaves in the wide layout */
     display: flex;
     background: #000;
     border: 2px solid #222;
@@ -1056,7 +1057,14 @@ body {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     justify-items: center;
+    align-items: end; /* knobs and values on one line even if a label takes more lines */
     gap: 0;
+}
+
+.knob-row-4 .control-label {
+    letter-spacing: 0;
+    font-size: 7.5px;
+    text-align: center;
 }
 
 .knob-row-3 {

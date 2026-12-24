@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.14
+ * Version 1.20
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -153,12 +153,14 @@ document.addEventListener('DOMContentLoaded', () => {
     class OscillatoriumVCO extends AudioWorkletProcessor {
         static get parameterDescriptors() {
             return [
-                { name: 'frequency', defaultValue: 261.63, minValue: 1, maxValue: 20000, automationRate: 'k-rate' },
+                { name: 'frequency', defaultValue: 261.63, minValue: 0.01, maxValue: 20000, automationRate: 'k-rate' },
                 { name: 'detune', defaultValue: 0, minValue: -48000, maxValue: 48000, automationRate: 'a-rate' },
                 { name: 'sine', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
                 { name: 'tri', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
                 { name: 'saw', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
-                { name: 'sqr', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' }
+                { name: 'sqr', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+                // Width of the pulse (fraction of the cycle at +1); 0.5 = square. The PWM CV input is summed to it.
+                { name: 'pw', defaultValue: 0.5, minValue: -2, maxValue: 3, automationRate: 'a-rate' }
             ];
         }
         constructor() {
@@ -176,6 +178,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const sum = lSin + lTri + lSaw + lSqr;
             const norm = sum > 1 ? 1 / sum : 1;  // several waveforms at full level are scaled down together
             const detA = det.length > 1;
+            const pwP = parameters.pw, pwA = pwP.length > 1;
             let ph = this.phase, last = this.lastSync;
             for (let i = 0; i < outA.length; i++) {
                 let inc = base * Math.pow(2, det[detA ? i : 0] / 1200) / sampleRate;
@@ -193,7 +196,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (lSin > 0) v += lSin * Math.sin(6.283185307179586 * ph);
                 if (lTri > 0) v += lTri * (1 - 4 * Math.abs(ph - 0.5));
                 if (lSaw > 0) v += lSaw * (2 * ph - 1 - polyBlep(ph, inc));
-                if (lSqr > 0) v += lSqr * ((ph < 0.5 ? 1 : -1) + polyBlep(ph, inc) - polyBlep(ph >= 0.5 ? ph - 0.5 : ph + 0.5, inc));
+                if (lSqr > 0) {
+                    // Pulse of width w (PolyBLEP on both edges). The mean value (2w - 1) is removed, as an analog
+                    // AC-coupled output does, and the result is scaled so that its peak stays at 1; w = 0.5 is the square.
+                    let w = pwP[pwA ? i : 0];
+                    w = w < 0.05 ? 0.05 : (w > 0.95 ? 0.95 : w);
+                    let p2 = ph + (1 - w); if (p2 >= 1) p2 -= 1;
+                    const raw = (ph < w ? 1 : -1) + polyBlep(ph, inc) - polyBlep(p2, inc);
+                    v += lSqr * (raw - (2 * w - 1)) / (2 * (w > 0.5 ? w : 1 - w));
+                }
                 outA[i] = v * norm;
                 if (outS) outS[i] = 2 * ph - 1;
                 ph += inc;
@@ -500,9 +511,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- 1. VCO MODULE ---
     class VCOModule extends BaseModule {
-        constructor(id, x, y, title = 'VCO') {
+        // opts.lo: the oscillator has a LOW range (LFO use) and a CV output; only VCO 3 has it
+        constructor(id, x, y, title = 'VCO', opts = {}) {
             super(id, title, x, y);
 
+            this.hasLo = !!opts.lo;
+            this.lo = false;      // LOW range selected
+            this.detuneCents = 0; // value of the DETUNE knob
             this.baseOctave = 0;
             this.levels = { sine: 0, tri: 0, saw: 1, sqr: 0 }; // level of each waveform (0..1)
             // Worklet oscillator when available (several waveforms at once + hard sync); otherwise four
@@ -537,6 +552,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 this.syncInNode.connect(this.node);
                 this.syncOutNode = state.audioCtx.createGain();  // worklet output 1 -> SYNC OUT jack
                 this.node.connect(this.syncOutNode, 1);
+                // PWM CV: 1 unit of CV moves the pulse width by 0.45 (an LFO at amount 1 sweeps 5 % to 95 %)
+                this.pwmGain = state.audioCtx.createGain();
+                this.pwmGain.gain.value = 0.45;
+                this.pwmGain.connect(this.node.parameters.get('pw'));
             } else {
                 const types = { sine: 'sine', tri: 'triangle', saw: 'sawtooth', sqr: 'square' };
                 this.waveGains = {};
@@ -563,8 +582,11 @@ document.addEventListener('DOMContentLoaded', () => {
             if (this.hasSync) {
                 this.registerJack('syncIn', 'SYNC IN', CONFIG.jackTypes.AUDIO_IN, this.syncInNode);
                 this.registerJack('syncOut', 'SYNC OUT', CONFIG.jackTypes.AUDIO_OUT, this.syncOutNode);
+                this.registerJack('cvPwm', 'PWM CV', CONFIG.jackTypes.CV_IN, this.pwmGain);
             }
             this.registerJack('audioOut', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.outputGain);
+            // The same signal as a control voltage, to use the oscillator in its LOW range as an LFO
+            if (this.hasLo) this.registerJack('cvOut', 'CV OUT', CONFIG.jackTypes.CV_OUT, this.outputGain);
 
             this.render();
         }
@@ -599,10 +621,21 @@ document.addEventListener('DOMContentLoaded', () => {
             // Level of each waveform
             const mixRow = document.createElement('div');
             mixRow.className = 'knob-row knob-row-4';
-            const mixLabel = document.createElement('span');
-            mixLabel.className = 'control-label control-label-block';
-            mixLabel.textContent = 'WAVEFORM MIX';
-            content.appendChild(mixLabel);
+            if (this.hasLo) {
+                // RANGE: AUDIO = normal oscillator; LOW = six octaves lower (about 1 to 16 Hz), for LFO use
+                const rangeSelect = document.createElement('select');
+                rangeSelect.className = 'module-select';
+                rangeSelect.innerHTML = '<option value="audio">AUDIO</option><option value="lo">LOW</option>';
+                const applyRange = (v) => { this.lo = v === 'lo'; this.updateFrequency(); this.applyDetune(); };
+                rangeSelect.addEventListener('change', (e) => applyRange(e.target.value));
+                this.registerSelectControl('RANGE', rangeSelect, 'audio', applyRange);
+                content.appendChild(this.segmented(rangeSelect, 'RANGE'));
+            } else {
+                const mixLabel = document.createElement('span');
+                mixLabel.className = 'control-label control-label-block';
+                mixLabel.textContent = 'WAVEFORM MIX';
+                content.appendChild(mixLabel);
+            }
             this.levelKnobs = {};
             [['SINE', 'sine'], ['TRI', 'tri'], ['SAW', 'saw'], ['SQR', 'sqr']].forEach(([label, key]) => {
                 const knob = this.createKnobElement(label, 0, 1, key === 'saw' ? 1 : 0, 0.01, (val) => {
@@ -616,17 +649,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Octave, Detune and Modulation depth
             const row = document.createElement('div');
-            row.className = 'knob-row knob-row-3';
+            row.className = this.hasSync ? 'knob-row knob-row-4' : 'knob-row knob-row-3';
             row.appendChild(this.createKnobElement('OCTAVE', -2, 2, 0, 1, (val) => {
                 this.baseOctave = val;
                 this.updateFrequency();
             }));
             row.appendChild(this.createKnobElement('DETUNE', -50, 50, 0, 0.1, (val) => {
-                this.detuneParams.forEach(p => p.setValueAtTime(val, state.audioCtx.currentTime));
+                this.detuneCents = val;
+                this.applyDetune();
             }));
             row.appendChild(this.createKnobElement('MOD DEPTH (CENT)', 0, 200, 30, 1, (val) => {
                 this.modGain.gain.setValueAtTime(val, state.audioCtx.currentTime);
             }));
+            // Width of the SQR waveform (worklet only; 0.5 = square)
+            if (this.hasSync) {
+                row.appendChild(this.createKnobElement('PULSE W', 0.05, 0.95, 0.5, 0.01, (val) => {
+                    this.node.parameters.get('pw').setValueAtTime(val, state.audioCtx.currentTime);
+                }));
+            }
             content.appendChild(row);
 
             // Jacks Row
@@ -639,8 +679,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const jacksRow2 = document.createElement('div');
             jacksRow2.className = 'jacks-row';
-            if (this.hasSync) jacksRow2.appendChild(this.createJackElement('syncOut'));
+            if (this.hasSync) {
+                jacksRow2.appendChild(this.createJackElement('syncOut'));
+                jacksRow2.appendChild(this.createJackElement('cvPwm'));
+            }
             jacksRow2.appendChild(this.createJackElement('audioOut'));
+            if (this.hasLo) jacksRow2.appendChild(this.createJackElement('cvOut'));
             content.appendChild(jacksRow2);
 
             panel.appendChild(content);
@@ -671,8 +715,15 @@ document.addEventListener('DOMContentLoaded', () => {
             this.waveSelect.value = found ? found[1] : 'mix';
         }
 
+        // DETUNE in cents; in the LOW range it acts 12 times stronger (+-600 cents), so that the octave steps
+        // plus the knob cover the whole range of rates without gaps
+        applyDetune() {
+            const v = this.detuneCents * (this.lo ? 12 : 1);
+            this.detuneParams.forEach(p => p.setValueAtTime(v, state.audioCtx.currentTime));
+        }
+
         updateFrequency() {
-            const freq = 261.63 * Math.pow(2, this.baseOctave);
+            const freq = 261.63 * Math.pow(2, this.baseOctave - (this.lo ? 6 : 0));
             this.freqParams.forEach(p => p.setValueAtTime(freq, state.audioCtx.currentTime));
         }
     }
@@ -692,6 +743,12 @@ document.addEventListener('DOMContentLoaded', () => {
             this.cvGain.gain.value = 2400; // Filter modulation sensitivity in cents
             this.cvGain.connect(this.filter.detune);
 
+            // KEY CV: a pitch CV (1 V/octave) added to the cutoff CV with a gain of KEY TRACK / 2, so that
+            // with KEY TRACK = 1 the cutoff follows the pitch octave by octave (cvGain converts 1 unit to 2400 cents)
+            this.keyGain = state.audioCtx.createGain();
+            this.keyGain.gain.value = 0.5;
+            this.keyGain.connect(this.cvGain);
+
             // The jacks are fixed gain nodes; the active filter (biquad or ladder) sits between them
             this.inNode = state.audioCtx.createGain();
             this.outNode = state.audioCtx.createGain();
@@ -704,6 +761,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             this.registerJack('audioIn', 'AUDIO IN', CONFIG.jackTypes.AUDIO_IN, this.inNode);
             this.registerJack('cvCutoff', 'CUTOFF CV', CONFIG.jackTypes.CV_IN, this.cvGain);
+            this.registerJack('keyCv', 'KEY CV', CONFIG.jackTypes.CV_IN, this.keyGain);
             this.registerJack('audioOut', 'AUDIO OUT', CONFIG.jackTypes.AUDIO_OUT, this.outNode);
 
             this.render();
@@ -743,14 +801,24 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (this.ladder) this.ladder.parameters.get('resonance').setValueAtTime(VCFModule.ladderResonance(val), state.audioCtx.currentTime);
             });
 
+            // How much the cutoff follows the pitch connected to KEY CV (0 = not at all, 1 = octave by octave)
+            const knobKey = this.createKnobElement('KEY TRACK', 0, 1, 1, 0.01, (val) => {
+                this.keyGain.gain.setValueAtTime(val * 0.5, state.audioCtx.currentTime);
+            });
+
             content.appendChild(knobCutoff);
-            content.appendChild(knobRes);
+            const lowerKnobs = document.createElement('div');
+            lowerKnobs.className = 'knob-grid';
+            lowerKnobs.appendChild(knobRes);
+            lowerKnobs.appendChild(knobKey);
+            content.appendChild(lowerKnobs);
 
             // Jacks
             const jacksRow1 = document.createElement('div');
             jacksRow1.className = 'jacks-row';
             jacksRow1.appendChild(this.createJackElement('audioIn'));
             jacksRow1.appendChild(this.createJackElement('cvCutoff'));
+            jacksRow1.appendChild(this.createJackElement('keyCv'));
 
             const jacksRow2 = document.createElement('div');
             jacksRow2.className = 'jacks-row';
@@ -1725,7 +1793,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         constructor(id, x, y) {
             super(id, 'SEQUENCER', x, y);
-            this.fixed = true; // placed in the third row over two slots; not movable
+            this.fixed = true; // fixed over two slots (see LAYOUTS); not movable
             this.span = 2;
 
             const N = SequencerModule.STEPS;
@@ -2684,13 +2752,20 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function initKeyboard() {
+    // Keys of the virtual keyboard: 2 octaves (24 keys) in the tall layout, 3 octaves (36 keys) in the wide one,
+    // where the chassis is wide enough. The width of a white key is always 64.3 px.
+    let keyboardReady = false;
+    let keyCount = 24;
+    function buildKeys() {
         const kbContainer = document.getElementById('virtual-keyboard');
+        if (!kbContainer || !keyboardReady) return;
+        // notes held with the mouse or the finger are released before the keys are rebuilt
+        [...state.activeNotes].forEach(n => triggerNoteOff(n));
         kbContainer.innerHTML = '';
-
         const notes = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-        const totalKeys = 24; // 2 full octaves
-
+        const totalKeys = keyCount;
+        const whiteTotal = totalKeys / 12 * 7;
+        kbContainer.style.flexBasis = `${Math.round(whiteTotal * 900 / 14)}px`;
         let whiteKeyCount = 0;
 
         for (let i = 0; i < totalKeys; i++) {
@@ -2706,9 +2781,10 @@ document.addEventListener('DOMContentLoaded', () => {
             } else {
                 keyEl.className = 'key-black';
                 // The black key is centred on the boundary between the preceding and the following white key:
-                // whiteKeyCount = white keys already created, so the boundary is at whiteKeyCount/14 of the width.
+                // whiteKeyCount = white keys already created, so the boundary is at whiteKeyCount/whiteTotal of the width.
                 // The horizontal centring (translateX(-50%)) is in style.css.
-                keyEl.style.left = `${whiteKeyCount * (100 / 14)}%`;
+                keyEl.style.left = `${whiteKeyCount * (100 / whiteTotal)}%`;
+                keyEl.style.width = `${3.2 * 14 / whiteTotal}%`; // always about 29 px
             }
 
             // Mouse / touch keyboard events
@@ -2724,6 +2800,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
             kbContainer.appendChild(keyEl);
         }
+    }
+
+    function initKeyboard() {
+        const kbContainer = document.getElementById('virtual-keyboard');
+        kbContainer.innerHTML = '';
+
+        keyboardReady = true;
+        buildKeys();
 
         // --- Physical PC keyboard ---
         // Physical keys pressed and accepted as notes: keyup is processed only for these,
@@ -3033,6 +3117,87 @@ document.addEventListener('DOMContentLoaded', () => {
             state.modules['adsr2'].setControl('SUSTAIN', 0.5);
             state.modules['adsr2'].setControl('RELEASE', 0.25);
         }
+        else if (name === 'pwm-lead') {
+            // PWM LEAD: pulse wave whose width is swept by a slow LFO, low-pass filter that follows the pitch
+            // (KEY TRACK), so the brightness stays the same over the keyboard. Without the worklet (no PWM CV)
+            // the oscillator is a plain square.
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('kbd1', 'gateOut', 'adsr2', 'gateIn');
+            if (state.modules['vco1'].jacks.cvPwm) connectPatch('lfo1', 'out', 'vco1', 'cvPwm');
+            connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('kbd1', 'pitchOut', 'vcf1', 'keyCv');
+            connectPatch('adsr2', 'envOut', 'vcf1', 'cvCutoff');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+            state.modules['vco1'].setControl('SAW', 0);
+            state.modules['vco1'].setControl('SQR', 1);
+            state.modules['vco1'].setControl('PULSE W', 0.5);
+            state.modules['lfo1'].setControl('RATE (HZ)', 0.6);
+            state.modules['lfo1'].setControl('AMOUNT', 0.7);
+            state.modules['vcf1'].setControl('CUTOFF', 700);
+            state.modules['vcf1'].setControl('RESONANCE', 2);
+            state.modules['vcf1'].setControl('KEY TRACK', 1);
+            state.modules['adsr1'].setControl('ATTACK', 0.02);
+            state.modules['adsr1'].setControl('SUSTAIN', 0.8);
+            state.modules['adsr1'].setControl('RELEASE', 0.4);
+            state.modules['adsr2'].setControl('ATTACK', 0.01);
+            state.modules['adsr2'].setControl('DECAY', 0.5);
+            state.modules['adsr2'].setControl('SUSTAIN', 0.3);
+        }
+        else if (name === 'three-vco') {
+            // THREE VCO: a fat bass. VCO 1 and VCO 2 (saw, 7 cents apart) at the pitch of the note, VCO 3 (square) an
+            // octave down, mixed and sent to the filter, which follows the keys
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'pitchOut', 'vco2', 'cvPitch');
+            connectPatch('kbd1', 'pitchOut', 'vco3', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('kbd1', 'gateOut', 'adsr2', 'gateIn');
+            connectPatch('vco1', 'audioOut', 'mix1', 'in1');
+            connectPatch('vco2', 'audioOut', 'mix1', 'in2');
+            connectPatch('vco3', 'audioOut', 'mix1', 'in3');
+            connectPatch('mix1', 'out', 'vcf1', 'audioIn');
+            connectPatch('kbd1', 'pitchOut', 'vcf1', 'keyCv');
+            connectPatch('adsr2', 'envOut', 'vcf1', 'cvCutoff');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+            state.modules['vco1'].setControl('OCTAVE', -1);
+            state.modules['vco2'].setControl('OCTAVE', -1);
+            state.modules['vco2'].setControl('DETUNE', 7);
+            state.modules['vco3'].setControl('WAVEFORM', 'square');
+            state.modules['vco3'].setControl('OCTAVE', -2);
+            state.modules['mix1'].setControl('LEVEL 1', 0.55);
+            state.modules['mix1'].setControl('LEVEL 2', 0.55);
+            state.modules['mix1'].setControl('LEVEL 3', 0.6);
+            state.modules['vcf1'].setControl('CUTOFF', 500);
+            state.modules['vcf1'].setControl('RESONANCE', 3);
+            state.modules['vcf1'].setControl('KEY TRACK', 0.6);
+            state.modules['adsr1'].setControl('ATTACK', 0.005);
+            state.modules['adsr1'].setControl('DECAY', 0.4);
+            state.modules['adsr1'].setControl('SUSTAIN', 0.7);
+            state.modules['adsr1'].setControl('RELEASE', 0.2);
+            state.modules['adsr2'].setControl('ATTACK', 0.005);
+            state.modules['adsr2'].setControl('DECAY', 0.35);
+            state.modules['adsr2'].setControl('SUSTAIN', 0.15);
+            state.modules['adsr2'].setControl('RELEASE', 0.2);
+        }
+        else if (name === 'osc3-lfo') {
+            // OSC 3 AS LFO: VCO 3 in the LOW range (sine, about 4 Hz) from CV OUT to the MOD CV of VCO 1: vibrato.
+            // The PITCH CV of VCO 3 is left unconnected, so its rate does not follow the keys.
+            connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
+            connectPatch('kbd1', 'gateOut', 'adsr1', 'gateIn');
+            connectPatch('vco1', 'audioOut', 'vcf1', 'audioIn');
+            connectPatch('vcf1', 'audioOut', 'vca1', 'audioIn');
+            connectPatch('adsr1', 'envOut', 'vca1', 'cvIn');
+            connectPatch('vca1', 'audioOut', 'out1', 'audioIn');
+            connectPatch('vco3', 'cvOut', 'vco1', 'cvMod');
+            state.modules['vco3'].setControl('RANGE', 'lo');
+            state.modules['vco3'].setControl('WAVEFORM', 'sine');
+            state.modules['vco1'].setControl('MOD DEPTH (CENT)', 40);
+            state.modules['vcf1'].setControl('CUTOFF', 3000);
+        }
         else if (name === 'multi-wave') {
             // MULTI WAVE: VCO 1 = saw + square, VCO 2 = triangle + sine an octave down, slightly detuned, through the MIXER
             connectPatch('kbd1', 'pitchOut', 'vco1', 'cvPitch');
@@ -3060,14 +3225,114 @@ document.addEventListener('DOMContentLoaded', () => {
         // INIT = no cables connected
     }
 
-    // Rack slot grid: 7 columns x 3 rows (21 slots). The SEQUENCER is fixed over slots 14-15 (third row, left).
-    const SLOTS = { cols: 7, rows: 3, x0: 15, pitchX: 170, y0: 15, pitchY: 290 };
+    // Rack slot grid. Two layouts, chosen from the shape of the window (see chooseLayout):
+    //  - 'tall': 7 columns x 3 rows (21 slots); the SEQUENCER is fixed over slots 14-15 (third row, left)
+    //  - 'wide': 9 columns x 2 rows (18 slots); the SEQUENCER is fixed over slots 16-17 (second row, right)
+    const LAYOUTS = {
+        tall: {
+            cols: 7, rows: 3, fixed: { seq1: 14 },
+            slots: ['vco1', 'vco2', 'noise1', 'vcf1', 'vca1', 'dly1', 'out1',
+                    'kbd1', 'arp1', 'adsr1', 'adsr2', 'lfo1', 'att1', 'mix1',
+                    'seq1', null, 'vco3', null, null, null, null]
+        },
+        wide: {
+            cols: 9, rows: 2, fixed: { seq1: 16 },
+            slots: ['vco1', 'vco2', 'vco3', 'noise1', 'mix1', 'vcf1', 'vca1', 'dly1', 'out1',
+                    'kbd1', 'arp1', 'adsr1', 'adsr2', 'lfo1', 'att1', null, 'seq1', null]
+        }
+    };
+    const SLOTS = { cols: 7, rows: 3, x0: 15, pitchX: 170, y0: 15, pitchY: 290, mode: 'tall' };
+    const BASE_W = 1280;        // width of the chassis with 7 columns
+    const COL_W = 170;          // width added by each further column
+    const ROW_H = 290;          // height of the rack for each row
+    const RACK_H_TALL = 3 * ROW_H;
 
     function slotPosition(i) {
         return {
             x: SLOTS.x0 + (i % SLOTS.cols) * SLOTS.pitchX,
             y: SLOTS.y0 + Math.floor(i / SLOTS.cols) * SLOTS.pitchY
         };
+    }
+
+    // Natural size of the whole interface in each layout (the chassis is 1280 px wide with 7 columns;
+    // the rack height is 290 px per row; everything else keeps its height)
+    function layoutSize(mode) {
+        const chassis = document.getElementById('app-container');
+        const L = LAYOUTS[mode];
+        const curRackH = ROW_H * LAYOUTS[SLOTS.mode].rows;
+        return { w: BASE_W + (L.cols - 7) * COL_W, h: chassis.offsetHeight - curRackH + ROW_H * L.rows };
+    }
+
+    // Applies the grid of a layout: size of the chassis and of the rack (CSS variables) and the slot geometry
+    function setGrid(mode) {
+        const L = LAYOUTS[mode];
+        SLOTS.mode = mode;
+        SLOTS.cols = L.cols;
+        SLOTS.rows = L.rows;
+        const root = document.documentElement.style;
+        root.setProperty('--chassis-w', `${BASE_W + (L.cols - 7) * COL_W}px`);
+        root.setProperty('--rack-h', `${ROW_H * L.rows}px`);
+        document.body.classList.toggle('layout-wide', mode === 'wide');
+        const keys = mode === 'wide' ? 36 : 24;
+        if (keys !== keyCount) { keyCount = keys; buildKeys(); }
+    }
+
+    // Converts a slot list between layouts: the modules keep their order, the SEQUENCER goes to its fixed place
+    function convertSlots(slots, toMode) {
+        const L = LAYOUTS[toMode];
+        const out = new Array(L.cols * L.rows).fill(null);
+        const blocked = new Set();
+        Object.keys(L.fixed).forEach(id => {
+            const mod = state.modules[id];
+            for (let k = 0; k < ((mod && mod.span) || 1); k++) blocked.add(L.fixed[id] + k);
+            out[L.fixed[id]] = id;
+        });
+        let next = 0;
+        slots.forEach(id => {
+            if (!id || L.fixed[id] !== undefined) return;
+            while (blocked.has(next)) next++;
+            if (next < out.length) out[next++] = id;
+        });
+        return out;
+    }
+
+    // Switches the whole rack to the other layout
+    function setLayout(mode) {
+        if (mode === SLOTS.mode) return;
+        if (!Object.keys(state.modules).length) { setGrid(mode); fitToScreen(); return; } // before START: the rack is not built yet
+        const sameAsDefault = JSON.stringify(state.slots) === JSON.stringify(LAYOUTS[SLOTS.mode].slots);
+        const next = sameAsDefault ? LAYOUTS[mode].slots.slice() : convertSlots(state.slots, mode);
+        setGrid(mode);
+        state.slots = next;
+        state.defaultSlots = LAYOUTS[mode].slots.slice();
+        state.slots.forEach((id, i) => { if (id) applySlot(id, i); });
+        if (state.isStarted) renderCables();
+        fitToScreen();
+        scheduleAutosave();
+    }
+
+    // Which layout suits the window. Touch screens fit both dimensions, so the layout that gives the larger
+    // scale wins; with a mouse the page scrolls vertically, so the wide layout is taken only when the window
+    // is wide enough to show it at full size and the tall one would not fit in height.
+    function chooseLayout() {
+        const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+        const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+        const fit = (m) => {
+            const d = layoutSize(m);
+            let k = (vw - 8) / d.w;
+            k = Math.min(k, (vh - 8) / d.h);
+            return coarse ? k : Math.min(1, k);
+        };
+        const tall = fit('tall'), wide = fit('wide');
+        if (coarse) {
+            if (wide > tall * 1.05) return 'wide';
+            if (tall > wide * 1.05) return 'tall';
+            return SLOTS.mode;
+        }
+        const wideFits = vw >= layoutSize('wide').w + 8;
+        if (wideFits && wide > tall * 1.05) return 'wide';
+        if (!wideFits) return 'tall';
+        return SLOTS.mode;
     }
 
     // Slot whose centre is nearest to the point (cx, cy)
@@ -3120,12 +3385,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const container = document.getElementById('modules-rack');
         container.innerHTML = '';
 
-        // Two rows: the first follows the audio signal path, the second collects control and modulation
-        const layout = ['vco1', 'vco2', 'noise1', 'vcf1', 'vca1', 'dly1', 'out1',
-                        'kbd1', 'arp1', 'adsr1', 'adsr2', 'lfo1', 'att1', 'mix1'];
-        // Third row: the wide SEQUENCER (2 slots, fixed) and five free slots for future modules
-        layout.push('seq1', null, null, null, null, null, null);
+        // The first row follows the audio signal path, the following ones collect control and modulation
+        // (see LAYOUTS); the starting layout depends on the shape of the window
+        setGrid('tall');
+        const startMode = chooseLayout();
+        setGrid(startMode);
+        const layout = LAYOUTS[startMode].slots.slice();
         state.slots = layout.slice();
+        state.defaultSlots = layout.slice(); // used to place modules missing from patches saved by older versions
         const at = (id) => slotPosition(layout.indexOf(id));
         const mk = (Cls, id, ...extra) => {
             const p = at(id);
@@ -3146,6 +3413,7 @@ document.addEventListener('DOMContentLoaded', () => {
         mk(ArpeggiatorModule, 'arp1');
         mk(MixerModule, 'mix1');
         mk(SequencerModule, 'seq1');
+        mk(VCOModule, 'vco3', 'VCO 3', { lo: true }); // created last: the order of creation does not follow the order in the rack
 
         Object.values(state.modules).forEach(m => {
             m.mergeJackRows();
@@ -3166,7 +3434,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function setupDrift() {
         const ctx = state.audioCtx;
         if (state.driftTimer) clearInterval(state.driftTimer);
-        const items = ['vco1', 'vco2'].map(id => {
+        const items = ['vco1', 'vco2', 'vco3'].map(id => {
             const m = state.modules[id];
             const src = ctx.createConstantSource();
             src.offset.value = 0;
@@ -3263,6 +3531,10 @@ document.addEventListener('DOMContentLoaded', () => {
           text: 'The shape of one cycle of a wave. It decides the timbre: sine is pure, triangle is soft, square is hollow, sawtooth is bright and buzzy. A VCO can mix the four at once.' },
         { id: 'drift', match: ['drift'], title: 'Drift',
           text: 'A slow, small and random change of the oscillators\' pitch (a few cents at most), like the instability of analog oscillators. It makes two close oscillators beat slowly. The DRIFT button in the top bar turns it on and off.' },
+        { id: 'pwm', match: ['pwm', 'pulse width'], title: 'Pulse width (PWM)',
+          text: 'A pulse wave is high for a fraction of each cycle (its width) and low for the rest; 50 % is the square wave. Changing the width changes the timbre, and a slow LFO on it (PWM, pulse width modulation) gives a moving, chorus-like sound.' },
+        { id: 'keytrack', match: ['key tracking', 'key track'], title: 'Key tracking',
+          text: 'The filter cutoff follows the pitch of the keys, so high notes are filtered less severely than low ones and the timbre stays similar over the keyboard.' },
         { id: 'sync', match: ['hard sync', 'sync'], title: 'Oscillator sync',
           text: 'Hard sync: a master oscillator restarts a slave oscillator at the start of each master cycle. The pitch is the master\'s; the slave\'s frequency shapes the timbre.' },
         { id: 'timbre', match: ['timbre'], title: 'Timbre',
@@ -3556,6 +3828,25 @@ document.addEventListener('DOMContentLoaded', () => {
             ]
         },
         {
+            title: 'Pulse width and key tracking',
+            summary: 'A pulse wave that moves, and a filter that follows the keys.',
+            needsWorklet: true,
+            base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
+            steps: [
+                { title: 'The pulse wave', focus: ['vco1'], play: true, text:
+                    `<p>The <b>SQR</b> level of a VCO is a <i>pulse</i> wave: it stays high for a fraction of each cycle (its <b>width</b>) and low for the rest. Set <b>SAW</b> to 0 and <b>SQR</b> to 1, then play a note.</p>
+                     <p>With <b>PULSE W</b> at 0.5 the wave is a square: hollow, with odd harmonics only. Move PULSE W towards 0.1 or 0.9: the sound becomes thinner and more nasal, and also quieter, because a narrow pulse carries less energy.</p>` },
+                { title: 'Moving the width (PWM)', focus: ['lfo1', 'vco1'], need: [['lfo1', 'out', 'vco1', 'cvPwm']], play: true, text:
+                    `<p>Connect <b>LFO OUT</b> to <b>PWM CV</b> of VCO 1. Set the LFO <b>RATE</b> to about 0.6 Hz and <b>AMOUNT</b> to 0.7, with PULSE W at 0.5.</p>
+                     <p>The width now swings around its centre and the timbre changes continuously, which sounds like two slightly detuned oscillators. This is <b>PWM</b>. A deeper AMOUNT reaches narrower pulses; with AMOUNT 1 the width goes through its whole range.</p>` },
+                { title: 'The problem with high notes', focus: ['vcf1'], play: true, text:
+                    `<p>Lower the <b>CUTOFF</b> of the VCF to about 500 Hz and play a low note and then a high one (use OCTAVE on the keyboard bar). The high note is much duller: the cutoff stays fixed while the harmonics move up with the pitch, so more of them fall above the cutoff.</p>` },
+                { title: 'Key tracking', focus: ['kbd1', 'vcf1'], need: [['kbd1', 'pitchOut', 'vcf1', 'keyCv']], play: true, text:
+                    `<p>Connect <b>PITCH CV</b> of KEYBOARD to <b>KEY CV</b> of the VCF. The cutoff now follows the pitch: with <b>KEY TRACK</b> at 1 it rises one octave for each octave you play, so the timbre is the same over the whole keyboard.</p>
+                     <p>Try KEY TRACK at 0.5 (the cutoff follows half as fast) and at 0 (no effect: it is the same as having no cable). Raise <b>RESONANCE</b> to hear the filter's peak move with the notes. The <b>PWM LEAD</b> preset combines both techniques.</p>` }
+            ]
+        },
+        {
             title: 'Arpeggiator',
             summary: 'Playing a chord one note at a time, automatically.',
             base: [C_PITCH_VCO1, C_GATE_ADSR1, C_VCO_VCF, C_ENV_VCA, C_VCF_VCA, C_VCA_OUT],
@@ -3626,7 +3917,7 @@ document.addEventListener('DOMContentLoaded', () => {
             steps: [
                 { title: 'Sources', text:
                     `<ul>
-                       <li><b>VCO 1, VCO 2</b>: oscillators with four waveforms at once (SINE, TRI, SAW, SQR levels). Inputs: PITCH CV, MOD CV (vibrato), SYNC IN. Outputs: AUDIO OUT, SYNC OUT. Both have a slight random pitch drift unless DRIFT is off in the top bar.</li>
+                       <li><b>VCO 1, VCO 2, VCO 3</b>: oscillators with four waveforms at once (SINE, TRI, SAW, SQR levels). Inputs: PITCH CV, MOD CV (vibrato), SYNC IN. Outputs: AUDIO OUT, SYNC OUT. VCO 3 also has a LOW range (about 1 to 16 Hz) and a CV OUT, to use it as an LFO. PULSE W sets the width of the SQR wave and PWM CV modulates it. Both have a slight random pitch drift unless DRIFT is off in the top bar.</li>
                        <li><b>NOISE</b>: white or pink noise.</li>
                        <li><b>KEYBOARD</b>: sends PITCH CV and GATE according to the keys, plus MOD CV from the MOD WHEEL. NOTE PRIORITY chooses which key sounds when several are held (last, lowest or highest).</li>
                      </ul>` },
@@ -3640,7 +3931,7 @@ document.addEventListener('DOMContentLoaded', () => {
                      </ul>` },
                 { title: 'Processing and output', text:
                     `<ul>
-                       <li><b>VCF</b>: filter (LOWPASS, HIGHPASS, BANDPASS), with CUTOFF CV.</li>
+                       <li><b>VCF</b>: filter (LOWPASS, HIGHPASS, BANDPASS), with CUTOFF CV and KEY CV (the cutoff follows a pitch CV by the amount of KEY TRACK).</li>
                        <li><b>VCA</b>: volume = INITIAL GAIN + CV × CV AMOUNT, limited between 0 and 1.</li>
                        <li><b>MIXER</b>: four audio inputs with their own LEVEL, summed into one output.</li>
                        <li><b>DELAY</b>: echo with TIME, FEEDBACK and MIX.</li>
@@ -4036,8 +4327,31 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Slots: accepted only if every module appears exactly once
             const ids = Object.keys(state.modules);
-            const slots = data.slots;
+            let slots = data.slots;
+            // A patch saved with the other layout (21 or 18 slots) is converted to the current one
+            if (Array.isArray(slots) && slots.length !== state.slots.length) {
+                const other = Object.keys(LAYOUTS).find(m => LAYOUTS[m].cols * LAYOUTS[m].rows === slots.length);
+                if (other && other !== SLOTS.mode && slots.every(x => x === null || typeof x === 'string')) {
+                    slots = convertSlots(slots, SLOTS.mode);
+                }
+            }
             if (Array.isArray(slots) && slots.length === state.slots.length) {
+                // Modules that did not exist when the patch was saved (VCO 3) take their default slot, if it is free,
+                // otherwise the first free slot that is not taken by a fixed module
+                slots = slots.slice();
+                const fixedCells = new Set();
+                Object.values(state.modules).forEach(m => {
+                    if (!m.fixed) return;
+                    const at = state.slots.indexOf(m.id);
+                    for (let k = 0; k < (m.span || 1); k++) fixedCells.add(at + k);
+                });
+                ids.forEach(id => {
+                    if (slots.includes(id)) return;
+                    const d = state.defaultSlots.indexOf(id);
+                    if (d >= 0 && slots[d] === null && !fixedCells.has(d)) { slots[d] = id; return; }
+                    const free = slots.findIndex((x, i) => x === null && !fixedCells.has(i));
+                    if (free >= 0) slots[free] = id;
+                });
                 const used = slots.filter(s => s !== null);
                 // Fixed modules must stay where they are, with their extra slots empty
                 const fixedOk = Object.values(state.modules).filter(m => m.fixed).every(m => {
@@ -4362,7 +4676,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Fit to the screen: the whole interface is scaled with a single factor (CSS transform).
     // Widths: always, when the window is narrower than the rack. Heights: only on touch screens
     // (coarse pointer), where scrolling the page is awkward; with a mouse the page scrolls as before.
-    // The factor is never above 1 and never below 0.35. Pointer coordinates are divided by state.scale.
+    // The factor is never above 1 (1.6 on touch screens) and never below 0.35. Pointer coordinates are divided by state.scale.
+    const MAX_TOUCH_SCALE = 1.6;
     function fitToScreen() {
         const wrap = document.getElementById('scale-wrap');
         const chassis = document.getElementById('app-container');
@@ -4371,20 +4686,25 @@ document.addEventListener('DOMContentLoaded', () => {
         const w = chassis.offsetWidth, h = chassis.offsetHeight;
         const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
         let k = Math.min(1, (vw - 8) / w);
-        if (coarse) k = Math.min(k, (vh - 8) / h);
+        if (coarse) k = Math.min((vw - 8) / w, (vh - 8) / h, MAX_TOUCH_SCALE);
         k = Math.max(0.35, Math.floor(k * 1000) / 1000);
         state.scale = k;
         chassis.style.transform = k === 1 ? '' : `scale(${k})`;
         wrap.style.width = `${Math.round(w * k)}px`;
         wrap.style.height = `${Math.round(h * k)}px`;
-        document.body.classList.toggle('is-scaled', k < 1);
+        document.body.classList.toggle('is-scaled', k !== 1);
         if (state.isStarted) renderCables();
         if (typeof tutorialPlace === 'function' && TUT && TUT.el && TUT.open) tutorialPlace();
     }
-    window.addEventListener('resize', fitToScreen);
+    // Layout (tall/wide) follows the shape of the window; the change is made before fitting
+    function relayout() {
+        const m = chooseLayout();
+        if (m !== SLOTS.mode) setLayout(m); else fitToScreen();
+    }
+    window.addEventListener('resize', relayout);
     if (window.ResizeObserver) new ResizeObserver(() => fitToScreen()).observe(document.getElementById('app-container')); // the interface may change its own size
-    window.addEventListener('orientationchange', () => setTimeout(fitToScreen, 200));
-    fitToScreen();
+    window.addEventListener('orientationchange', () => setTimeout(relayout, 200));
+    relayout();
 
     // Full screen button (only where the browser offers it)
     const btnFull = document.getElementById('btn-fullscreen');
@@ -4397,7 +4717,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         document.addEventListener('fullscreenchange', () => {
             btnFull.textContent = document.fullscreenElement ? 'EXIT FULL' : 'FULL';
-            setTimeout(fitToScreen, 100);
+            setTimeout(relayout, 100);
         });
     }
 

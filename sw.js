@@ -7,7 +7,7 @@
  * offline, the last copy that was fetched is used.
  * Bump CACHE_NAME on every release so that old caches are removed.
  */
-const CACHE_NAME = 'oscillatorium-1.14';
+const CACHE_NAME = 'oscillatorium-1.20';
 
 // Paths are relative to this file, so the app also works from a sub-folder (e.g. GitHub Pages)
 const APP_SHELL = [

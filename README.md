@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.14**
+**Version 1.20**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -24,19 +24,20 @@ A virtual modular synthesizer that runs in the browser. It is written in plain J
 
 ## Features
 
-- 15 modules: 2 VCOs, noise generator, 4-channel mixer, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller (with modulation wheel), arpeggiator, 16-step sequencer and output.
+- 16 modules: 3 VCOs, noise generator, 4-channel mixer, VCF, VCA, delay, 2 ADSR envelopes, LFO, attenuator/offset, keyboard controller (with modulation wheel), arpeggiator, 16-step sequencer and output.
 - Patch cables with three signal types (audio, CV, gate), drawn as curves and colour-coded.
 - Cables can be dragged in either direction; compatible jacks are highlighted while dragging.
-- Modules can be rearranged in a 7 × 3 slot grid by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules. The wide SEQUENCER is fixed at the left of the third row (two slots); the other slots of that row are free.
+- Modules can be rearranged in a slot grid (7 × 3 in the tall layout, 9 × 2 in the wide one, see *Tablets and touch screens*) by dragging them by the title bar. Dropping a module on an occupied slot swaps the two modules. In the tall layout the wide SEQUENCER is fixed at the left of the third row (two slots); VCO 3 sits next to it, and the remaining four slots of that row are free. Patches saved by older versions (without VCO 3) still load: the arrangement they saved is kept and VCO 3 takes its own slot.
+- Pulse wave with adjustable width and PWM, and key tracking of the filter cutoff.
 - Exponential or linear envelopes (CURVE on each ADSR) and selectable note priority (last, lowest or highest key).
-- Twelve presets, including an empty patch (INIT).
+- Fifteen presets, including an empty patch (INIT).
 - Patches can be saved to and loaded from JSON files; the last session is restored automatically.
 - MIDI keyboard input through the Web MIDI API (notes, pitch bend, channel and device selection).
 - Choices among a few options (filter type, LFO wave, arpeggiator pattern...) are made with buttons, not drop-down menus.
 - Slight random pitch drift of the oscillators, which can be turned off (DRIFT button).
 - Oscillators with four waveforms at once (sine, triangle, sawtooth, square, each with its own level) and hard sync between oscillators.
-- Integrated interactive tutorial with fifteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
-- Fits the screen: when the window is narrower than the rack the whole interface is scaled down (on touch screens also in height, so that nothing needs scrolling). Cables, modules and knobs can be operated by touch; a FULL button switches full screen on and off where the browser allows it.
+- Integrated interactive tutorial with sixteen lessons. Technical terms (VCO, VCF, CV, gate, cutoff...) are underlined with dots in the lesson text; hover, focus (Tab) or tap one to read a short definition.
+- Fits the screen: when the window is narrower than the rack the whole interface is scaled down (on touch screens also in height, so that nothing needs scrolling). In landscape on wide screens the modules are arranged on 2 rows instead of 3. Cables, modules and knobs can be operated by touch; a FULL button switches full screen on and off where the browser allows it.
 - Playable with the on-screen keyboard, the computer keyboard or a touch screen.
 
 ## Running it
@@ -51,7 +52,7 @@ Browsers do not allow audio to start without a user action, so the synth is sile
 
 1. Press **START SYNTH**. The BASIC SYNTH preset is loaded.
 2. Play some notes with the keys `A W S E D F T G Y H U J K` of your computer keyboard, or click the on-screen keys.
-3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 14 lists what to check.
+3. Open the **TUTORIAL** (top bar). Lessons 1 to 7 build a patch from scratch, one cable at a time. If the continuous sound of the first lessons is too much, use **MUTE**. If you hear nothing, lesson 15 lists what to check.
 4. Choose **INIT PATCH** in the preset menu to remove all cables and reset all knobs, and build a patch yourself.
 
 ## User interface
@@ -114,16 +115,28 @@ In Oscillatorium each VCO has all four at once, with a level for each (see the V
 
 Ranges and defaults are those of the knobs in the interface.
 
-### VCO 1, VCO 2 (oscillators)
+### VCO 1, VCO 2, VCO 3 (oscillators)
+
+The three oscillators are identical, except that VCO 3 also has a LOW range (see below), as the third oscillator of the Minimoog. The MIXER has four inputs: the three VCOs and the NOISE, or any other audio source. SYNC chains of any length are allowed as long as they do not form a loop (for example VCO 3 → VCO 1 → VCO 2).
 
 | Control | Range | Default | Notes |
 |---|---|---|---|
 | SINE, TRI, SAW, SQR | 0 to 1 each | SAW 1, the others 0 | Level of each waveform. All four are generated together with the same pitch and phase. If the four levels add up to more than 1, they are divided by their sum, so the output never exceeds the level of a single full wave. |
+| PULSE W | 0.05 to 0.95 | 0.5 | Width of the SQR wave: fraction of the cycle at the high level. 0.5 is the square. Only with the AudioWorklet. |
 | OCTAVE | −2 to +2 | 0 | Whole octaves. |
 | DETUNE | −50 to +50 cents | 0 | Fine tuning. |
 | MOD DEPTH (CENT) | 0 to 200 | 30 | Pitch change, in cents, per unit of CV at MOD CV. |
 
-Jacks: **PITCH CV** (in, 1 V/octave), **MOD CV** (in, for vibrato), **SYNC IN** (in), **SYNC OUT** (out), **AUDIO OUT**.
+Jacks: **PITCH CV** (in, 1 V/octave), **MOD CV** (in, for vibrato), **SYNC IN** (in), **SYNC OUT** (out), **PWM CV** (in), **AUDIO OUT**.
+
+**Pulse width and PWM.** The SQR waveform is a pulse of adjustable width. **PULSE W** sets the width; **PWM CV** adds to it 0.45 per unit of CV, so an LFO with AMOUNT 1 sweeps the width over its whole range (the width is limited to 0.05–0.95). Narrow pulses are thinner and quieter: the mean value is removed (as an AC-coupled analog output does) and the wave is scaled so that its peak stays at 1, which lowers its power compared to the square (RMS 0.33 at width 0.1 against 1.0 at 0.5). Sawtooth and pulse edges are anti-aliased with PolyBLEP. Like SYNC, PULSE W and PWM CV need the AudioWorklet (see below): without it the SQR wave is always a 50 % square. Checked by measurement: duty cycle, absence of DC, missing harmonics (2nd at 0.5, 4th at 0.25) and a swing of more than 15 dB of the 2nd harmonic with an LFO on PWM CV.
+
+**VCO 3: LOW range.** Only VCO 3 has the **RANGE** switch (AUDIO, LOW) and the **CV OUT** jack.
+- In **LOW** the oscillator runs six octaves lower: about 4.1 Hz at OCTAVE 0, from about 1 Hz (OCTAVE −2) to 16 Hz (OCTAVE +2), before DETUNE. **DETUNE** acts twelve times stronger in this range (±600 cents), so that the octave steps and the knob together cover every rate between 1 and 16 Hz without gaps; in the AUDIO range DETUNE is unchanged (±50 cents).
+- **CV OUT** gives the same signal as **AUDIO OUT** on a CV output, so it can be cabled to CV inputs (for example MOD CV of another VCO for vibrato, CUTOFF CV, PWM CV, AMOUNT CV). The amplitude is about ±0.8 and is not adjustable on the module: use ATT/OFFSET to scale it. Its waveform is the one set by the four levels (SINE, TRI, SAW, SQR) and PULSE W, so it can be a sine, a triangle, a ramp or a pulse LFO.
+- If PITCH CV of VCO 3 is connected to the keyboard, the rate follows the keys (in the LOW range one octave of pitch doubles the rate). Leave it unconnected for a steady rate.
+- Compared with the LFO module it has fewer controls (no AMOUNT, no AMOUNT CV) but it covers a different range of rates and gives a hard-synced or pulse-width-modulated LFO, and it can be played from the keyboard. With OCTAVE +2 and DETUNE at its maximum the rate reaches about 23 Hz (16.4 Hz × 2^0.5, from the formula; not measured at that point).
+- Checked by measurement: the processor produces the expected frequencies at 0.26, 4.09 and 16.4 Hz; in the browser the output swings slowly in LOW and stays flat in AUDIO, the rate doubles with OCTAVE +1 and the preset works.
 
 **Pitch drift.** Each VCO has its own slow random detune, produced by a mean-reverting random walk updated every 0.3 s and smoothed: it stays within ±6 cents (typically about ±2). It is added to the oscillator's detune, is the same for all four waveforms of a VCO, and is not part of the saved controls. Its effect is audible mostly with two oscillators tuned close together (slow beating); on a single oscillator it is hardly noticeable. The **DRIFT ON/OFF** button in the top bar turns it off, and the choice is remembered in the browser. For exact pitch measurements, for example when tuning against a reference, turn it off.
 
@@ -147,8 +160,11 @@ Jack: **NOISE OUT**. White noise has equal energy per frequency; pink noise has 
 | TYPE | LOWPASS, HIGHPASS, BANDPASS, LADDER 24 | LOWPASS | The first three are 12 dB/octave filters; LADDER 24 is a 24 dB/octave low-pass (see below). |
 | CUTOFF | 20 to 12000 Hz | 1000 | Logarithmic scale. |
 | RESONANCE | 0 to 20 | 1 | In LADDER 24 it is the feedback amount; self-oscillation starts at about 19 (maximum 20). |
+| KEY TRACK | 0 to 1 | 1 | How much the cutoff follows the pitch connected to KEY CV. It has no effect without a cable on KEY CV. |
 
-Jacks: **AUDIO IN**, **CUTOFF CV** (in), **AUDIO OUT**. The CV input moves the cutoff by 2 octaves per unit of CV.
+Jacks: **AUDIO IN**, **CUTOFF CV** (in), **KEY CV** (in), **AUDIO OUT**. The CUTOFF CV input moves the cutoff by 2 octaves per unit of CV.
+
+**Key tracking.** Connect a pitch CV (1 V/octave) to **KEY CV**, normally **PITCH CV** of the KEYBOARD (also that of the ARPEGGIATOR or SEQUENCER, which are not tracked otherwise). With KEY TRACK = 1 the cutoff goes up one octave for each octave of pitch, so the timbre stays the same over the keyboard; at 0.5 it goes up half an octave per octave (a ratio of 1.41), at 0 it does not move. It is a separate input from CUTOFF CV, which has a sensitivity of two octaves per unit and is meant for envelopes and LFOs: using the same cable on CUTOFF CV would track at 200 %. The cutoff is changed by pitch glide and pitch bend too, since they are part of the CV. Measured in the browser with a resonant band-pass on noise: peak ratio 1.98 at KEY TRACK 1, 1.01 at 0 and 1.38 at 0.5 for a one-octave interval.
 
 **LADDER 24.** A four-pole low-pass filter inspired by the Moog ladder: 24 dB per octave, resonance obtained by feedback, and a soft saturation at every stage. It is a software model, not a copy of the hardware, and I have not compared it with a real Moog by ear. What to expect from it:
 
@@ -285,7 +301,7 @@ Jacks: **PITCH CV** (out), **GATE OUT**. Connect them to the VCO pitch input and
 - With **KEY TRANSPOSE** ON, the last key pressed on the keyboard (screen, computer or MIDI) transposes the whole pattern by its distance from C4. It stays in effect after the key is released. The − OCT / + OCT buttons and pitch bend also apply.
 - Steps beyond **STEPS** are dimmed and skipped.
 - The pitches and gates of all 16 steps are saved with the patch.
-- The module is wide (two slots) and cannot be moved; it is fixed at the left of the third row.
+- The module is wide (two slots) and cannot be moved; it is fixed at the left of the third row (tall layout) or at the right end of the second row (wide layout).
 - Like the arpeggiator, the clock uses JavaScript timers, which browsers slow down in a background tab.
 
 ### OUTPUT
@@ -298,7 +314,14 @@ Jack: **AUDIO IN**. The **SIGNAL** LED lights when the output level exceeds abou
 
 ## Tablets and touch screens
 
-The interface has a fixed size of about 1280 × 1200 px. It is scaled with a single factor, never above 1 and never below 0.35, recalculated when the window or the orientation changes. With a mouse the factor depends on the width only; on touch screens (browsers reporting a coarse pointer) it also depends on the height, so the whole instrument is visible without scrolling. For example, on a screen of 1480 × 920 px the factor is about 0.76, with knobs of about 24 px.
+The interface has two layouts, chosen automatically from the shape of the window and changed when the window or the orientation changes:
+
+- **Tall layout** (7 columns × 3 rows, about 1280 × 1200 px): used in portrait and in windows that are not much wider than high. It is the layout of earlier versions.
+- **Wide layout** (9 columns × 2 rows, about 1620 × 910 px): used in landscape on screens wide enough, such as a 16:10 or 16:9 tablet. The first row holds the audio path (VCO 1, VCO 2, VCO 3, NOISE, MIXER, VCF, VCA, DELAY, OUTPUT), the second the control modules (KEYBOARD, ARPEGGIATOR, ADSR 1 and 2, LFO, ATT/OFFSET) and the SEQUENCER at the right end, with one free slot. The on-screen keyboard has three octaves (36 keys) instead of two, with keys of the same size (about 64 px); the wood block to its right becomes narrower (about 44 px).
+
+The whole interface is scaled with a single factor, never below 0.35 and recalculated when the window or the orientation changes. With a mouse the factor is never above 1 and depends on the width only, so the page scrolls vertically if the window is not tall enough; the wide layout is chosen with a mouse only if the window is wide enough to show it at full size (at least 1628 px) and the tall one would not fit in height. On touch screens (browsers reporting a coarse pointer) the factor also depends on the height, so the whole instrument is visible without scrolling, and it can be up to 1.6, so that the modules are enlarged on large screens; the layout that gives the larger factor is chosen. Measured with emulated touch screens (Chromium): at 1963 × 1100 CSS px the factor is 1.20 with the wide layout (0.91 with the tall one); at 1682 × 940 it is 1.03 (0.78); at 1472 × 820 it is 0.90 (0.68). The CSS size of a real device depends on the density that Android or iPadOS reports, which is not known for every tablet.
+
+When the layout changes, the modules keep their order: the arrangement is converted slot by slot, and the SEQUENCER goes to its fixed place. An arrangement that was never changed goes to the default arrangement of the other layout. Free slots are not preserved when the layout changes. A patch saved in one layout (21 or 18 slots) loads in the other one in the same way.
 
 - Cables are drawn by dragging from jack to jack. On touch screens the touch area of a jack is larger than the jack itself, so releasing a little beside the target is enough.
 - On touch screens the page does not scroll or zoom while you operate the instrument, because the whole interface is in view.
@@ -321,6 +344,9 @@ The interface has a fixed size of about 1280 × 1200 px. It is scaled with a sin
 | SEQUENCE | SEQUENCER (16 steps, a bass pattern with two rests, 118 BPM, 1/16) driving VCO 1 and ADSR 1, then filter, VCA and delay. Press RUN on the SEQUENCER. |
 | SYNC LEAD | VCO 1 (master) syncs VCO 2 (slave, one octave up); an LFO at 0.3 Hz sweeps the slave's pitch, so the timbre changes slowly while the note stays the same. Without the worklet (`file://`) the slave is heard without sync. |
 | MULTI WAVE | VCO 1 with SAW 0.7 and SQR 0.5, VCO 2 with TRI 0.8 and SINE 0.6 an octave down and 6 cents sharp, through the MIXER. |
+| PWM LEAD | VCO 1 with a pulse wave whose width is swept by a slow LFO (0.6 Hz), low-pass filter with KEY TRACK 1 (KEYBOARD pitch to KEY CV) and a filter envelope. Without the worklet the oscillator is a plain square. |
+| THREE VCO | A bass with three oscillators: VCO 1 and VCO 2 (saw, 7 cents apart) an octave down, VCO 3 (square) two octaves down, through the MIXER; filter with KEY TRACK 0.6 and a short envelope. |
+| OSC 3 AS LFO | VCO 3 in the LOW range (sine, about 4 Hz) from CV OUT to MOD CV of VCO 1: vibrato. PITCH CV of VCO 3 is left unconnected. |
 | ARPEGGIO | ARPEGGIATOR (UP/DOWN, 1/16, 2 octaves, HOLD ON) driving VCO 1 and ADSR 1, with a short envelope and delay. |
 
 ## Saving and loading patches
@@ -352,7 +378,7 @@ The computer keys are mapped by physical position, so they work with any keyboar
 A S D F G H J K L ; '
 ```
 
-That is C, C♯, D, D♯, E, F, F♯, G, G♯, A, A♯, B, C, C♯, D, D♯, E, F (18 notes). The on-screen keyboard spans two octaves. The **− OCT / + OCT** buttons shift both by octaves.
+That is C, C♯, D, D♯, E, F, F♯, G, G♯, A, A♯, B, C, C♯, D, D♯, E, F (18 notes). The on-screen keyboard spans two octaves (24 keys), or three octaves (36 keys) in the wide layout (see *Tablets and touch screens*); the computer keys and a MIDI keyboard play the same notes in both cases, and a MIDI note above the last key still sounds, only without a key lighting up. The **− OCT / + OCT** buttons shift both by octaves.
 
 Keys are ignored while a text field or a drop-down menu has focus, and when Ctrl, Alt or Cmd is held.
 
