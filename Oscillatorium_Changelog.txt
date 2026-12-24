@@ -1,0 +1,183 @@
+OSCILLATORIUM CHANGELOG
+
+Project: Oscillatorium Repository:
+https://github.com/TagtTheSpellcaster/Oscillatorium License: GNU GPL v3
+
+This changelog summarizes the development history documented in the
+project conversation, from version 1.0 through version 1.21. It records
+implemented changes; it does not include features that were only
+discussed or proposed.
+
+VERSION 1.21 - Added glissando to the on-screen keyboard. - Mouse and
+touch input can now slide across adjacent keys while keeping the note
+transition continuous. - The incoming key is pressed before the previous
+key is released. - Note priority modes (LAST, LOW, HIGH) determine
+whether the transition retriggers the gate or remains legato. - Tested
+in Chromium with mouse input and emulated touch.
+
+VERSION 1.20 - Extended the keyboard to three octaves in the wide
+layout: 36 keys (21 white and 15 black). - Retained the two-octave
+keyboard in the tall layout. - Rebuilt the keyboard when switching
+layouts and released held pointer/touch notes during reconstruction. -
+Preserved computer-keyboard and MIDI note mapping. - Updated the README
+and service-worker cache version.
+
+VERSION 1.19 - Introduced an alternative wide-screen rack layout: 9
+columns by 2 rows. - Retained the 7-column by 3-row layout for tall and
+near-square screens. - Added automatic layout selection based on
+viewport dimensions and input type. - Improved module placement across
+layout changes and preserved patch compatibility between layouts. -
+Increased the maximum UI scale on touch devices. - Updated layout tests
+and documentation.
+
+VERSION 1.18 - Added a LOW frequency range to VCO 3 only. - Added the
+AUDIO/LOW range selector. - LOW mode shifts the oscillator down by six
+octaves; the documented range is approximately 1–16 Hz across the octave
+settings. - DETUNE is multiplied by 12 in LOW mode. - Added the CV OUT
+jack on VCO 3 for control-voltage connections. - Added the OSC 3 AS LFO
+preset. - Updated the INIT state, patch compatibility handling, README
+and module guide.
+
+VERSION 1.17 - Added a third voltage-controlled oscillator, VCO 3. - VCO
+3 includes the same waveform-level controls, pulse-width control, sync,
+PWM and drift functionality as the other VCOs. - Expanded the mixer to
+accommodate the three VCOs and the noise source. - Added the THREE VCO
+preset. - Preserved compatibility with patches created before VCO 3 was
+introduced. - Updated module counts, README and tutorial module guide.
+
+VERSION 1.16 - Added tutorial lesson 10: “Pulse width and key
+tracking”. - The lesson covers pulse-width adjustment, PWM patching and
+filter key tracking. - Renumbered subsequent tutorial lessons. - Updated
+tutorial tests, README, glossary and module guide.
+
+VERSION 1.15 - Added pulse-width control to the VCO square-wave
+output. - Added the PULSE W control, with a range from 0.05 to 0.95. -
+Added the PWM CV input for voltage-controlled pulse-width modulation. -
+Added filter KEY CV input and KEY TRACK control. - KEY TRACK allows the
+filter cutoff to follow keyboard pitch; a setting of 1 corresponds to
+one octave of cutoff change per octave of pitch. - Added the PWM LEAD
+preset. - Updated the README, glossary, module guide and service-worker
+cache.
+
+VERSION 1.14 - Added selectable exponential (EXP) and linear (LIN)
+envelope curves to the ADSR modules. - Added selectable keyboard note
+priority: LAST, LOW and HIGH. - Implemented priority handling for
+computer keyboard, on-screen keyboard, touch and MIDI input. - Added
+legato note changes when the active note is released and another held
+note takes priority. - Kept LAST as the default to preserve the previous
+behaviour. - Updated README, glossary, module guide and regression
+tests.
+
+VERSION 1.13 - Added responsive interface scaling for different viewport
+sizes. - Improved touch-screen operation, including larger effective
+jack hit areas. - Corrected cable, module-dragging and control
+coordinates to work with scaled layouts. - Added full-screen support
+through the FULL control. - Updated the PWA manifest to request
+landscape orientation. - Added tablet and touch-screen documentation and
+tests.
+
+VERSION 1.12 - Replaced several dropdown selectors with single-choice
+buttons. - Applied the button selectors to filter type, LFO waveform,
+noise type, arpeggiator pattern/rate/hold and sequencer rate/key
+transpose. - Kept the preset and MIDI selection menus as dropdowns. -
+Removed note labels from the on-screen keyboard. - Improved VCO knob
+alignment and label placement. - Added independent slow random
+oscillator drift, typically around ±2 cents and limited to ±6 cents. -
+Added the DRIFT ON/OFF control; its state is remembered by the
+browser. - Updated README, glossary, module guide and tests.
+
+VERSION 1.11 - Added simultaneous waveform mixing in each VCO: SINE,
+TRI, SAW and SQR levels can be combined. - Added oscillator hard sync
+through SYNC OUT and SYNC IN jacks. - Added protection against self-sync
+and sync connections that create feedback loops. - Added the SYNC LEAD
+and MULTI WAVE presets. - Added tutorial lessons for waveform mixing and
+oscillator sync. - Updated the glossary, module guide, README and
+service-worker cache. - On file://, waveform mixing remains available
+through native oscillators, but AudioWorklet-dependent sync is
+unavailable.
+
+VERSION 1.10 - Added keyboard portamento through the GLIDE (S)
+control. - Glide time is adjustable from 0 to 1.5 seconds. - New notes
+glide from the previous pitch; a new note pressed during an existing
+glide starts from the current intermediate pitch. - Separated pitch bend
+from the note pitch ramp so pitch wheel movement does not interrupt
+glide. - Applied pitch bend continuously to the sequencer as well. -
+Saved the GLIDE setting in patches and autosave. - Updated README and
+service-worker cache.
+
+VERSION 1.9 - Added the LADDER 24 filter type to the VCF. - Implemented
+a four-pole, 24 dB/octave low-pass ladder filter with resonance and
+self-oscillation. - Implemented the filter using an AudioWorklet. -
+Added the MOOG BASS preset. - Updated the glossary, preset list, README
+and service-worker cache. - The LADDER 24 option requires the
+AudioWorklet and is not available when the application is opened through
+file://.
+
+VERSION 1.8 - Added a 16-step sequencer. - Each step has an adjustable
+pitch and an independent gate on/off state. - Added RUN/STOP, TEMPO,
+RATE, GATE LEN and STEPS controls. - Added PITCH CV and GATE OUT
+connections. - Added optional keyboard transposition through KEY
+TRANSPOSE. - Added step editing through dragging, mouse wheel and
+keyboard controls. - Updated tutorial, glossary, README and regression
+tests.
+
+VERSION 1.7 - Added dedicated PITCH and MOD performance wheels to the
+left of the on-screen keyboard. - PITCH returns to its centre position
+when released and provides a ±2-semitone range. - PITCH also responds to
+MIDI pitch bend. - MOD controls the same modulation value as the
+KEYBOARD module’s MOD WHEEL knob. - MOD supports dragging, mouse wheel,
+keyboard controls and MIDI CC 1. - Updated README and the relevant
+tutorial lesson.
+
+VERSION 1.6 - Increased the size of the rotary controls from 24 to 32
+pixels. - Added mouse-wheel control for knobs. - Added keyboard control
+for focused knobs, including arrow keys, Page Up/Down, Home and End. -
+Added finer adjustment through Shift-modified input. - Preserved
+vertical dragging and double-click reset behaviour. - Updated README and
+tests.
+
+VERSION 1.5 - Renamed the application to Oscillatorium. - Updated the
+application title, header, README, code comments, patch filename,
+storage keys and patch format identifier. - Added a mixer module. -
+Added the MOD WHEEL control and MOD CV output to the keyboard module. -
+Preserved recognition of autosave data stored under the previous
+application name. - Updated the version number and regression tests.
+
+VERSION 1.4 - Added glossary tooltips to explain synthesizer terminology
+in the interface. - Updated the documentation and tutorial references.
+
+VERSION 1.3 - Added the arpeggiator. - Added selectable arpeggio
+patterns, rate and hold behaviour. - Added the ARPEGGIATOR module and
+its patching connections. - Added the ARPEGGIO preset and related
+tutorial/documentation material.
+
+VERSION 1.2 - Added the MUTE control to silence the audio output without
+changing the current patch or stopping the underlying
+sequence/arpeggiator operation.
+
+VERSION 1.1 - Added patch saving and loading. - Added MIDI input
+support. - Introduced persistent patch data and browser autosave. -
+Added the initial MIDI and patch-management documentation.
+
+VERSION 1.0 - Established the first documented release baseline. - Set
+the application version to 1.0. - Adopted GNU GPL v3 licensing and added
+the project copyright notice. - Translated the application interface,
+tutorial and README into English. - Added the initial README describing
+subtractive synthesis, module functions, controls, presets and keyboard
+mapping. - The application was initially named Organum Modulare; it was
+subsequently renamed Oscillatorium in version 1.5.
+
+ADDITIONAL DOCUMENTED CHANGES - Added a GitHub repository link to the
+application footer and README. This was treated as a minor update and
+did not change the version number at the time. - Added PWA support with
+a web app manifest, application icons, service worker, offline app-shell
+caching and installation metadata. - Updated service-worker cache
+identifiers alongside subsequent version releases.
+
+NOTES - Version entries reflect the release numbering and implementation
+summaries recorded in the development conversation. - Some small changes
+were grouped into the nearest documented release. - Testing statements
+are not repeated here; the original development notes distinguish
+automated tests, browser checks, audio measurements and features not
+tested on physical devices. - Features discussed but not confirmed as
+implemented are intentionally excluded.
