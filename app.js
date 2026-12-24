@@ -1,6 +1,6 @@
 /**
  * OSCILLATORIUM - Virtual modular synthesizer (Web Audio engine & interface)
- * Version 1.20
+ * Version 1.21
  *
  * Officina degli Enigmi - Copyright © 2026 by Alessandro Valli
  *
@@ -2755,12 +2755,14 @@ document.addEventListener('DOMContentLoaded', () => {
     // Keys of the virtual keyboard: 2 octaves (24 keys) in the tall layout, 3 octaves (36 keys) in the wide one,
     // where the chassis is wide enough. The width of a white key is always 64.3 px.
     let keyboardReady = false;
+    const kbPointers = new Map(); // pointerId -> index of the key held by that finger or mouse (null: outside the keys)
     let keyCount = 24;
     function buildKeys() {
         const kbContainer = document.getElementById('virtual-keyboard');
         if (!kbContainer || !keyboardReady) return;
         // notes held with the mouse or the finger are released before the keys are rebuilt
         [...state.activeNotes].forEach(n => triggerNoteOff(n));
+        kbPointers.clear();
         kbContainer.innerHTML = '';
         const notes = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
         const totalKeys = keyCount;
@@ -2787,17 +2789,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 keyEl.style.width = `${3.2 * 14 / whiteTotal}%`; // always about 29 px
             }
 
-            // Mouse / touch keyboard events
-            keyEl.addEventListener('pointerdown', (e) => {
-                e.preventDefault();
-                initAudioContext();
-                triggerNoteOn(i);
-            });
-
-            keyEl.addEventListener('pointerup', () => triggerNoteOff(i));
-            keyEl.addEventListener('pointerleave', () => triggerNoteOff(i));
-            keyEl.addEventListener('pointercancel', () => triggerNoteOff(i));
-
             kbContainer.appendChild(keyEl);
         }
     }
@@ -2808,6 +2799,45 @@ document.addEventListener('DOMContentLoaded', () => {
 
         keyboardReady = true;
         buildKeys();
+
+        // Mouse and touch: a finger or the mouse button held down can slide over the keys (glissando).
+        // Moving onto a new key presses it BEFORE the old one is released, as a finger does on a physical
+        // keyboard, so the result follows the note priority: LAST and HIGH going up (or LOW going down) take
+        // the new note with a new gate; in the other direction the new key does not win until the old one is
+        // released, and then the pitch passes to it without a new gate (legato).
+        const keyAtPoint = (x, y) => {
+            const el = document.elementFromPoint(x, y);
+            const k = el && el.closest ? el.closest('[data-note-index]') : null;
+            return k && kbContainer.contains(k) ? Number(k.dataset.noteIndex) : null;
+        };
+        const slideTo = (id, next) => {
+            const cur = kbPointers.get(id);
+            if (cur === next) return;
+            if (next !== null) { initAudioContext(); triggerNoteOn(next); }
+            kbPointers.set(id, next);
+            if (cur !== null && cur !== undefined) triggerNoteOff(cur);
+        };
+        kbContainer.addEventListener('pointerdown', (e) => {
+            const k = keyAtPoint(e.clientX, e.clientY);
+            if (k === null) return;
+            e.preventDefault();
+            kbPointers.set(e.pointerId, null);
+            slideTo(e.pointerId, k);
+        });
+        kbContainer.addEventListener('pointermove', (e) => {
+            if (!kbPointers.has(e.pointerId)) return;
+            if (e.pointerType === 'mouse' && e.buttons === 0) { slideTo(e.pointerId, null); kbPointers.delete(e.pointerId); return; }
+            slideTo(e.pointerId, keyAtPoint(e.clientX, e.clientY));
+        });
+        const endPointer = (e) => {
+            if (!kbPointers.has(e.pointerId)) return;
+            slideTo(e.pointerId, null);
+            kbPointers.delete(e.pointerId);
+        };
+        kbContainer.addEventListener('pointerup', endPointer);
+        kbContainer.addEventListener('pointercancel', endPointer);
+        // The mouse leaving the keyboard with the button down releases the note (touch keeps its capture and is handled by pointermove)
+        kbContainer.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') endPointer(e); });
 
         // --- Physical PC keyboard ---
         // Physical keys pressed and accepted as notes: keyup is processed only for these,

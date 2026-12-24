@@ -1,6 +1,6 @@
 # Oscillatorium
 
-**Version 1.20**
+**Version 1.21**
 
 Source code and issues: <https://github.com/TagtTheSpellcaster/Oscillatorium>
 
@@ -251,7 +251,9 @@ Sends the pitch of the held key and the gate, plus the modulation wheel. Jacks: 
 - **LOW**: the lowest held key. A key lower than all the held ones takes over and retriggers the envelope; a key higher than the lowest one is ignored (no new sound, no retrigger).
 - **HIGH**: the same, with the highest key.
 
-When the sounding key is released while others are held, the pitch passes to the one that wins by priority, without retriggering the envelope (legato); releasing a key that was not sounding changes nothing. The priority applies to the computer keyboard, the on-screen keyboard, touch and MIDI. The ARPEGGIATOR always uses all the held keys; the SEQUENCER transposition follows the sounding key. The default is LAST, as in the previous versions; I believe the Minimoog Model D uses low-note priority, but I have not verified it. The gate can be connected to several inputs at once.
+When the sounding key is released while others are held, the pitch passes to the one that wins by priority, without retriggering the envelope (legato); releasing a key that was not sounding changes nothing. The priority applies to the computer keyboard, the on-screen keyboard, touch and MIDI. The ARPEGGIATOR always uses all the held keys; the SEQUENCER transposition follows the sounding key. The default is LAST, as in the previous versions. According to Sweetwater and Wikipedia the original Minimoog Model D has a single-trigger, low-note-priority keyboard, and the 2016 reissue lets you choose the priority (low, high, last) and whether legato playing retriggers the envelopes. Here every key that wins by priority triggers the gate, so the keyboard is always multi-trigger, except for the legato passage described above. The gate can be connected to several inputs at once.
+
+**Glissando on the on-screen keyboard.** With the mouse button or a finger held down you can slide over the keys: each key crossed sounds in turn. The new key is pressed before the old one is released, as a finger does on a physical keyboard, so the result follows the priority. Going up with LAST or HIGH, and going down with LAST or LOW, every key crossed wins and sounds with a new gate. In the other direction (up with LOW, down with HIGH) the new key does not win while the old one is held; when the finger leaves the old key the pitch passes to the new one without a new gate, so only the first note of the slide is attacked and the others change pitch in legato (and are joined by PORTAMENTO, if set). That the slide overlaps the two keys is a modelling choice: on a real keyboard the overlap depends on the finger and on the speed. Leaving the keyboard with the button down (mouse) or lifting the finger releases the note. Measured with Chromium (mouse and emulated touch) on the notes and the envelope attacks of five-key slides in each priority and direction.
 
 ### MIXER
 
